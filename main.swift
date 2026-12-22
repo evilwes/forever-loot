@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 import SpriteKit
 
-// Forever Loot — 8-bit arena-survival voor Wesley.
+// Forever Loot — 8-bit arena-survival voor Wesley. Klassen: Ridder, Tovenaar, Jager.
 // Alle spelregels zitten in GameLogic.swift; deze scene tekent alleen
 // pixelblokjes en vertaalt toetsen naar beweging.
 
