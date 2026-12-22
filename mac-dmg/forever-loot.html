@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Forever Loot v3.0 — Open Wereld + Dungeons</title>
+<title>Forever Loot v3.1 — Lootdorp, Missies + Permanente Upgrades</title>
 <style>
   html, body { margin:0; padding:0; height:100%; overflow:hidden;
     background:linear-gradient(#7ec8e3 0%, #a8dcb0 55%, #79c25f 100%); }
@@ -15,7 +15,7 @@
 <div id="wrap"><canvas id="game" width="1920" height="1080"></canvas></div>
 <script>
 "use strict";
-/* Forever Loot v3.0 Open Wereld + Dungeons — monster-survival voor Wesley
+/* Forever Loot v3.1 Lootdorp + Missies + Permanente Upgrades — monster-survival voor Wesley
    (Linux/CachyOS + SteamOS). Eigen monster-ontwerpen en namen,
    alleen geïnspireerd op de vrolijke zakmonster-stijl.
    Spelregels en constanten overgenomen uit de Mac-versie
@@ -682,6 +682,192 @@ function minimapProject(x, y, rect){
            y: rect.y + (y / WORLD_H) * rect.h };
 }
 
+// ---------- Lootdorp, permanente upgrades, missies, save (v3.1) ----------
+// Het dorp ligt rond het startpunt in het grasveld en is een veilige
+// hub: geen spawns/contactschade, wel NPC's, winkels en een dagkist.
+const VILLAGE = { name:"Lootdorp", x:WORLD_START.x, y:WORLD_START.y, r:540 };
+function inVillage(x, y){
+  return Math.hypot(x - VILLAGE.x, y - VILLAGE.y) <= VILLAGE.r;
+}
+const VILLAGE_HOUSES = [
+  { x:VILLAGE.x-330, y:VILLAGE.y-250, w:150, h:104, roof:"#b91c1c", wall:"#fef3c7", label:"🏠" },
+  { x:VILLAGE.x+190, y:VILLAGE.y-270, w:160, h:108, roof:"#0e7490", wall:"#ecfeff", label:"🏪 Winkel" },
+  { x:VILLAGE.x-360, y:VILLAGE.y+150, w:156, h:104, roof:"#92400e", wall:"#ffedd5", label:"⚒️ Smid" },
+  { x:VILLAGE.x+230, y:VILLAGE.y+170, w:142, h:100, roof:"#6d28d9", wall:"#f5f3ff", label:"🔮 Wijze" },
+  { x:VILLAGE.x-90,  y:VILLAGE.y-360, w:132, h:92,  roof:"#15803d", wall:"#fefce8", label:"🏠" },
+];
+const NPCS = [
+  { id:"winkelier", name:"Winkelier Wout", role:"winkel", icon:"🏪",
+    x:VILLAGE.x+270, y:VILLAGE.y-120, color:"#0e7490",
+    lines:["Welkom in Lootdorp! Goud in je bank blijft van jou, ook na een run.",
+           "Snelle laarzen? Grotere magneet? Ik heb het allemaal, vriend.",
+           "Die Glorimax buiten het dorp? Ik blijf lekker binnen, bedankt."] },
+  { id:"smid", name:"Smid Sjaak", role:"smid", icon:"⚒️",
+    x:VILLAGE.x-280, y:VILLAGE.y+285, color:"#92400e",
+    lines:["Hamer, aambeeld, en een beetje magie. Zo maak ik je sterker.",
+           "Een beter startwapen scheelt echt in de eerste minuten, hoor.",
+           "Granaten sneller klaar? Kan ik regelen. Voorzichtig ermee!"] },
+  { id:"wijze", name:"Wijze Wilma", role:"wijze", icon:"🔮",
+    x:VILLAGE.x+300, y:VILLAGE.y+300, color:"#6d28d9",
+    lines:["De wereld is groot, trainer. Volg je missie, dan vind je de schatten.",
+           "Shiny monsters sprankelen. Wie ze verslaat, wordt rijk beloond.",
+           "Verder van het dorp is gevaarlijker… maar de loot is er beter."] },
+];
+function npcById(id){ return NPCS.find(n=>n.id===id) || null; }
+
+// Permanente upgrades: gekocht met bankgoud, blijven tussen runs.
+// Caps houden het merkbaar maar niet spelbrekend (max ~+50 HP,
+// +20% schade, +15% snelheid, startwapen max aanvalsgeweer).
+const PERMA_UPGRADES = [
+  { id:"hart",    shop:"smid",    icon:"❤️", name:"Sterker hart",
+    desc:"+10 max HP per niveau", max:5, base:120, growth:1.7 },
+  { id:"kracht",  shop:"smid",    icon:"💪", name:"Krachtraining",
+    desc:"+4% schade per niveau", max:5, base:150, growth:1.75 },
+  { id:"wapen",   shop:"smid",    icon:"🔫", name:"Beter startwapen",
+    desc:"Start met revolver → shotgun → aanvalsgeweer", max:3, base:400, growth:2.2 },
+  { id:"granaat", shop:"smid",    icon:"💣", name:"Snelle granaat",
+    desc:"-6% granaat-cooldown per niveau", max:4, base:180, growth:1.8 },
+  { id:"snelheid",shop:"winkel",  icon:"👟", name:"Lichte laarzen",
+    desc:"+3% loopsnelheid per niveau", max:5, base:100, growth:1.65 },
+  { id:"magneet", shop:"winkel",  icon:"🧲", name:"Sterke magneet",
+    desc:"+18 magneet per niveau", max:5, base:80, growth:1.6 },
+  { id:"goud",    shop:"winkel",  icon:"🪙", name:"Goudneus",
+    desc:"+5% goud per niveau", max:5, base:160, growth:1.8 },
+];
+const PERMA_START_WEAPONS = ["pistool","revolver","shotgun","aanvalsgeweer"];
+function permaById(id){ return PERMA_UPGRADES.find(u=>u.id===id) || null; }
+function permaPrice(up, level){
+  if (!up || level >= up.max) return null;
+  return Math.round(up.base * Math.pow(up.growth, level) / 5) * 5;
+}
+function permaLevel(save, id){
+  const up = permaById(id); if (!up) return 0;
+  return Math.max(0, Math.min(up.max, (save.upgrades && save.upgrades[id]) || 0));
+}
+function buyPerma(save, id){
+  const up = permaById(id);
+  if (!up) return { ok:false, reason:"onbekend" };
+  const level = permaLevel(save, id);
+  const price = permaPrice(up, level);
+  if (price === null) return { ok:false, reason:"max", level };
+  if ((save.bank||0) < price) return { ok:false, reason:"goud", price, level };
+  save.bank -= price;
+  save.upgrades[id] = level + 1;
+  return { ok:true, price, level:level+1 };
+}
+function permaBonuses(save){
+  const lv = id => permaLevel(save, id);
+  return {
+    maxHP: lv("hart")*10,
+    damageMult: 1 + lv("kracht")*0.04,
+    speedMult: 1 + lv("snelheid")*0.03,
+    magnet: lv("magneet")*18,
+    grenadeCdMult: Math.pow(0.94, lv("granaat")),
+    goldMult: 1 + lv("goud")*0.05,
+    startWeapon: PERMA_START_WEAPONS[lv("wapen")],
+  };
+}
+
+// Missies: één actieve missie tegelijk, oplopende moeilijkheid.
+// Voortgang telt vanaf een baseline bij activatie (lifetime-tellers),
+// zodat oude prestaties een nieuwe missie niet meteen afronden.
+const QUESTS = [
+  { id:"kills50",    icon:"⚔️", title:"Versla 50 monsters",        counter:"kills",     target:50,   reward:150 },
+  { id:"loop500",    icon:"👟", title:"Loop 500 meter",            counter:"distanceM", target:500,  reward:150 },
+  { id:"zones3",     icon:"🗺️", title:"Ontdek 3 nieuwe zones",     counter:"zones",     target:3,    reward:220 },
+  { id:"dungeon1",   icon:"🏰", title:"Voltooi 1 dungeon",         counter:"dungeons",  target:1,    reward:320 },
+  { id:"glorimax1",  icon:"⭐", title:"Versla Glorimax",           counter:"glorimax",  target:1,    reward:380 },
+  { id:"shiny1",     icon:"✨", title:"Versla een shiny monster",  counter:"shiny",     target:1,    reward:320 },
+  { id:"kills300",   icon:"⚔️", title:"Versla 300 monsters",       counter:"kills",     target:300,  reward:550 },
+  { id:"level12",    icon:"⭐", title:"Bereik level 12 in een run",counter:"maxLevel",  target:12,   reward:600, absolute:true },
+  { id:"dungeon3",   icon:"🏰", title:"Voltooi 3 dungeons",        counter:"dungeons",  target:3,    reward:850 },
+  { id:"zones6",     icon:"🗺️", title:"Ontdek 6 nieuwe zones",     counter:"zones",     target:6,    reward:700 },
+  { id:"glorimax5",  icon:"⭐", title:"Versla Glorimax 5 keer",    counter:"glorimax",  target:5,    reward:1100 },
+  { id:"dungeon6",   icon:"👑", title:"Voltooi 6 dungeons",        counter:"dungeons",  target:6,    reward:1600 },
+];
+function questCounterValue(save, quest){
+  if (!quest) return 0;
+  if (quest.counter === "zones") return (save.discoveredZones||[]).length;
+  return (save.counters && save.counters[quest.counter]) || 0;
+}
+function activeQuest(save){
+  return QUESTS[save.questIndex] || null;
+}
+function questProgress(save){
+  const q = activeQuest(save);
+  if (!q) return { quest:null, current:0, target:0, done:true };
+  const raw = questCounterValue(save, q);
+  const current = q.absolute ? raw : Math.max(0, raw - (save.questBaseline||0));
+  return { quest:q, current:Math.floor(Math.min(current, q.target)), target:q.target,
+           done: current >= q.target };
+}
+// Rondt de actieve missie af als hij klaar is: beloning naar de bank,
+// volgende missie activeren met nieuwe baseline. Geeft de voltooide
+// missie terug of null.
+function claimQuestIfDone(save){
+  const pr = questProgress(save);
+  if (!pr.quest || !pr.done) return null;
+  save.bank = (save.bank||0) + pr.quest.reward;
+  save.questsDone = (save.questsDone||0) + 1;
+  save.questIndex = (save.questIndex||0) + 1;
+  const next = activeQuest(save);
+  save.questBaseline = next ? questCounterValue(save, next) : 0;
+  return pr.quest;
+}
+const ACHIEVEMENTS = [
+  { id:"kills100",  icon:"⚔️", name:"Monsterjager",   counter:"kills",     target:100 },
+  { id:"kills1000", icon:"💀", name:"Legendejager",   counter:"kills",     target:1000 },
+  { id:"dungeon1",  icon:"🏰", name:"Dungeonheld",    counter:"dungeons",  target:1 },
+  { id:"dungeon6",  icon:"👑", name:"Dungeonmeester", counter:"dungeons",  target:6 },
+  { id:"shiny1",    icon:"✨", name:"Shiny-vinder",   counter:"shiny",     target:1 },
+  { id:"zones9",    icon:"🗺️", name:"Wereldreiziger", counter:"zones",     target:9 },
+  { id:"glorimax5", icon:"⭐", name:"Glorimax-temmer",counter:"glorimax",  target:5 },
+];
+function unlockedAchievements(save){
+  return ACHIEVEMENTS.filter(a =>
+    (a.counter === "zones" ? (save.discoveredZones||[]).length
+                           : (save.counters && save.counters[a.counter]) || 0) >= a.target);
+}
+// Dagelijkse bonus-kist in het dorp: 120 goud, één keer per kalenderdag.
+const DAILY_CHEST = { x:VILLAGE.x+120, y:VILLAGE.y+90, gold:120 };
+function canClaimDaily(save, dateStr){ return save.lastDaily !== dateStr; }
+function claimDaily(save, dateStr){
+  if (!canClaimDaily(save, dateStr)) return 0;
+  save.lastDaily = dateStr;
+  save.bank = (save.bank||0) + DAILY_CHEST.gold;
+  return DAILY_CHEST.gold;
+}
+
+// Save: bank, permanente upgrades, missies, tellers, ontdekte zones.
+// sanitizeSave maakt elke (ook oude/kapotte) save veilig bruikbaar.
+function defaultSave(){
+  return { bank:0, upgrades:{}, questIndex:0, questBaseline:0, questsDone:0,
+    counters:{ kills:0, glorimax:0, shiny:0, dungeons:0, distanceM:0, maxLevel:1 },
+    discoveredZones:["grasveld"], lastDaily:null };
+}
+function sanitizeSave(raw){
+  const d = defaultSave();
+  if (!raw || typeof raw !== "object") return d;
+  const num = (v, fb) => (typeof v === "number" && isFinite(v) && v >= 0) ? v : fb;
+  d.bank = Math.floor(num(raw.bank, 0));
+  if (raw.upgrades && typeof raw.upgrades === "object")
+    for (const up of PERMA_UPGRADES)
+      d.upgrades[up.id] = Math.max(0, Math.min(up.max,
+        Math.floor(num(raw.upgrades[up.id], 0))));
+  d.questIndex = Math.max(0, Math.min(QUESTS.length,
+    Math.floor(num(raw.questIndex, 0))));
+  d.questBaseline = num(raw.questBaseline, 0);
+  d.questsDone = Math.floor(num(raw.questsDone, 0));
+  if (raw.counters && typeof raw.counters === "object")
+    for (const k in d.counters) d.counters[k] = num(raw.counters[k], d.counters[k]);
+  if (Array.isArray(raw.discoveredZones)){
+    const valid = raw.discoveredZones.filter(id => ZONES.some(z=>z.id===id));
+    d.discoveredZones = [...new Set(["grasveld", ...valid])];
+  }
+  d.lastDaily = typeof raw.lastDaily === "string" ? raw.lastDaily : null;
+  return d;
+}
+
 if (typeof module !== "undefined" && module.exports) {
   module.exports = { CLASSES, CLASS_ORDER, ENEMIES, RARITIES, STATS, UPGRADES,
     WEAPONS, weaponById, weaponsForTier, weaponDPS, weaponScore, rollWeapon,
@@ -706,7 +892,14 @@ if (typeof module !== "undefined" && module.exports) {
     clampCamera, isOnScreen, spawnPointAround,
     CHUNK_SIZE, chunkSeed, chunkRng, chunkDecor, zoneVariant,
     DUNGEON_W, DUNGEON_H, DUNGEONS, dungeonById, dungeonWaveSize,
-    dungeonReward, LANDMARKS, minimapProject };
+    dungeonReward, LANDMARKS, minimapProject,
+    VILLAGE, VILLAGE_HOUSES, NPCS, npcById, inVillage,
+    PERMA_UPGRADES, PERMA_START_WEAPONS, permaById, permaPrice,
+    permaLevel, buyPerma, permaBonuses,
+    QUESTS, questCounterValue, activeQuest, questProgress,
+    claimQuestIfDone, ACHIEVEMENTS, unlockedAchievements,
+    DAILY_CHEST, canClaimDaily, claimDaily,
+    defaultSave, sanitizeSave };
 }
 </script>
 <script>
@@ -1388,7 +1581,31 @@ const store = {
   get(k, d){ try { const v = localStorage.getItem("foreverloot_"+k); return v===null?d:JSON.parse(v); } catch(e){ return d; } },
   set(k, v){ try { localStorage.setItem("foreverloot_"+k, JSON.stringify(v)); } catch(e){} },
 };
-let state = "menu"; // menu | playing | paused | levelup | gameover
+let state = "menu"; // menu | playing | paused | levelup | gameover | shop
+// Permanente voortgang (v3.1): bank, upgrades, missies, tellers.
+let SAVE = sanitizeSave(store.get("save_v31", null));
+function persistSave(){ store.set("save_v31", SAVE); }
+let shopNpc = null, shopSelection = 0;
+function addGold(amount){
+  amount = Math.round(amount);
+  if (!amount) return;
+  if (G) G.gold += amount;
+  SAVE.bank += amount;
+  persistSave();
+}
+function checkQuest(){
+  const done = claimQuestIfDone(SAVE);
+  if (done){
+    persistSave();
+    if (G) toast("📜 Missie voltooid: " + done.title + "  +" + done.reward +
+                 " goud naar je bank!", "#ffd94a", true);
+    SFX.levelup();
+    const next = activeQuest(SAVE);
+    if (next && G) toast("📜 Nieuwe missie: " + next.icon + " " + next.title, "#7dd3fc");
+    return done;
+  }
+  return null;
+}
 let selectedClass = store.get("class", "ridder");
 if (!CLASSES[selectedClass]) selectedClass = "ridder";
 let keys = {};
@@ -1406,23 +1623,26 @@ let navRepeat = { dir:0, nextAt:0 };
 
 function newRun(cls){
   const c = CLASSES[cls];
+  const perma = permaBonuses(SAVE);
+  const maxHP = c.maxHP + perma.maxHP;
   return {
     cls, time:0, kills:0, gold:0, level:1, xp:0, pendingLevels:0,
     combo:0, comboTimer:0, bestCombo:0, bestLoot:null, newRecord:false,
-    stats:{ maxHP:c.maxHP, hp:c.maxHP, damage:c.damage, fireRate:c.fireRate,
-            moveSpeed:c.moveSpeed, magnet:c.magnet, projectiles:1 },
+    perma, talk:null, saveTimer:0,
+    stats:{ maxHP, hp:maxHP, damage:c.damage*perma.damageMult, fireRate:c.fireRate,
+            moveSpeed:c.moveSpeed*perma.speedMult, magnet:c.magnet+perma.magnet, projectiles:1 },
     player:{ x:WORLD_START.x, y:WORLD_START.y, r:18, flip:false, anim:0, moving:false, hurt:0 },
     enemies:[], projectiles:[], drops:[], particles:[], bolts:[], toasts:[], rings:[],
     grenades:[], firePools:[], magnetFields:[], deaths:[], grenade:newGrenadeState(),
     spawnTimer:0.5, attackTimer:0.3, lastElite:0, flash:0, choices:[],
-    weapon:"pistool", bestWeapon:"pistool", weaponDrops:0, lootDrops:0,
+    weapon:perma.startWeapon, bestWeapon:perma.startWeapon, weaponDrops:0, lootDrops:0,
     clothing:{ hoofd:null, romp:null, voeten:null, handen:null, extra:null },
     clothingApplied:{ maxHP:0, moveSpeed:0, fireRate:0, magnet:0 },
     crit:0, reduction:0, goldBonus:0, reviveUsed:false,
     aimAngle:0, muzzle:0, shake:0, spin:0, throwPose:0, levelGlow:0,
     // Open wereld (v3.0)
     cam:clampCamera(WORLD_START.x, WORLD_START.y),
-    zoneId:"grasveld", visitedZones:["grasveld"], distanceWalked:0,
+    zoneId:"grasveld", visitedZones:[...SAVE.discoveredZones], distanceWalked:0,
     dungeonsDone:{}, dungeon:null, mapOpen:false,
     landmarksClaimed:{}, discoveredDungeons:{}, dayTime:0.35,
   };
@@ -1526,7 +1746,7 @@ function equipWeapon(weapon, rarity){
     if (weapon.tier >= 4) G.flash = 0.3;
   } else {
     const gold = 15 + weapon.tier*20;
-    G.gold += gold;
+    addGold(gold);
     toast(weapon.name + " ontmanteld: +" + gold + " goud (je " + cur.name + " is beter)", "#ffd94a");
     SFX.pickup();
   }
@@ -1555,7 +1775,7 @@ function equipClothing(item){
     if (item.tier >= 4) G.flash = 0.3;
   } else {
     const gold = 10 + item.tier*15;
-    G.gold += gold;
+    addGold(gold);
     toast(item.name + " verkocht: +" + gold + " goud (je " + cur.name + " is beter)", "#ffd94a");
     SFX.pickup();
   }
@@ -1563,9 +1783,13 @@ function equipClothing(item){
 function killEnemy(e){
   SFX.monsterDie(e.kind);
   G.kills++;
+  SAVE.counters.kills++;
+  if (e.shiny) SAVE.counters.shiny++;
+  if (e.kind === "elite" && !e.boss) SAVE.counters.glorimax++;
+  checkQuest();
   G.combo++; G.comboTimer = 3;
   if (G.combo > G.bestCombo) G.bestCombo = G.combo;
-  if (G.combo % 25 === 0){ G.gold += 25; SFX.combo(); toast("Combo "+G.combo+"x! +25 goud", "#ffb020"); }
+  if (G.combo % 25 === 0){ addGold(25); SFX.combo(); toast("Combo "+G.combo+"x! +25 goud", "#ffb020"); }
   const base = ENEMIES[e.kind];
   const bonus = e.shiny ? shinyBonus(e.kind) : { xp:base.xp, gold:base.gold };
   if (e.shiny)
@@ -1639,7 +1863,7 @@ function throwGrenades(manual){
       dur: GRENADE_BASE.flight * Math.max(0.55, Math.min(1.25, dist/620)),
       stats:st, cluster:false });
   }
-  g.timer = st.cooldown;
+  g.timer = st.cooldown * G.perma.grenadeCdMult;
   g.thrown++;
   SFX.grenadeThrow();
   return true;
@@ -1808,8 +2032,10 @@ function completeDungeon(x, y){
   const d = G.dungeon; if (!d || d.phase === "done") return;
   d.phase = "done";
   G.dungeonsDone[d.def.id] = true;
+  SAVE.counters.dungeons++;
+  persistSave(); checkQuest();
   const reward = dungeonReward(d.def);
-  G.gold += reward.gold;
+  addGold(reward.gold);
   dropLoot(x, y, reward.luck, true);
   G.drops.push({ type:"gold", x:x+26, y:y+10, value:60, vx:0, vy:0, t:0 });
   toast("🏆 " + d.def.name + " voltooid! +" + reward.gold +
@@ -1828,8 +2054,78 @@ function exitDungeon(){
              : "🌤️ Je verlaat de dungeon (voortgang gereset)", "#7dd3fc");
   SFX.uiConfirm();
 }
+function nearestNPC(){
+  if (G.dungeon) return null;
+  let best = null, bd = 105;
+  for (const n of NPCS){
+    const dist = Math.hypot(n.x - G.player.x, n.y - G.player.y);
+    if (dist < bd){ bd = dist; best = n; }
+  }
+  return best;
+}
+function nearDailyChest(){
+  return !G.dungeon &&
+    Math.hypot(DAILY_CHEST.x-G.player.x, DAILY_CHEST.y-G.player.y) < 85;
+}
+function todayStr(){
+  const d = new Date();
+  return d.getFullYear()+"-"+(d.getMonth()+1)+"-"+d.getDate();
+}
+function talkTo(npc){
+  npc._line = ((npc._line||0) + 1) % npc.lines.length;
+  let line = npc.lines[npc._line];
+  if (npc.id === "wijze"){
+    const pr = questProgress(SAVE);
+    line = pr.quest
+      ? "Je missie: " + pr.quest.title + " (" + pr.current + "/" + pr.target +
+        "). Beloning: " + pr.quest.reward + " goud!"
+      : "Alle missies voltooid, legende! Het dorp buigt voor je.";
+  }
+  G.talk = { npc, line, t:0 };
+  SFX.uiConfirm();
+}
+function openShop(npc){
+  shopNpc = npc; shopSelection = 0; state = "shop";
+  SFX.uiConfirm();
+}
+function shopItems(){
+  return PERMA_UPGRADES.filter(u => shopNpc && u.shop === shopNpc.role);
+}
+function buySelected(){
+  const up = shopItems()[shopSelection];
+  if (!up) return;
+  const res = buyPerma(SAVE, up.id);
+  if (res.ok){
+    persistSave();
+    toast(up.icon + " " + up.name + " niveau " + res.level + " gekocht! " +
+          "(geldt vanaf je volgende run)", "#ffd94a", true);
+    SFX.loot(3);
+  } else if (res.reason === "max"){
+    toast(up.icon + " " + up.name + " is al maximaal", "#94a3b8");
+    SFX.uiMove();
+  } else {
+    toast("Niet genoeg goud: " + up.name + " kost " + res.price +
+          ", je bank heeft " + SAVE.bank, "#fca5a5");
+    SFX.uiMove();
+  }
+}
 function interact(){
   if (G.dungeon){ if (nearDungeonExit()) exitDungeon(); return; }
+  const npc = nearestNPC();
+  if (npc){
+    if (npc.role === "wijze") talkTo(npc); else openShop(npc);
+    return;
+  }
+  if (nearDailyChest()){
+    const got = claimDaily(SAVE, todayStr());
+    if (got > 0){
+      persistSave();
+      toast("🎁 Dagelijkse bonus-kist: +" + got + " goud naar je bank!", "#ffd94a", true);
+      SFX.loot(4);
+      burst(DAILY_CHEST.x, DAILY_CHEST.y, "#ffd94a", 36, 260);
+    } else toast("🎁 Dagkist al geopend vandaag — kom morgen terug!", "#94a3b8");
+    return;
+  }
   const def = nearestDungeonEntrance();
   if (def) enterDungeon(def);
 }
@@ -1878,6 +2174,9 @@ function updateWorld(dt){
   if (zone.id !== G.zoneId){
     G.zoneId = zone.id;
     if (!G.visitedZones.includes(zone.id)) G.visitedZones.push(zone.id);
+    if (!SAVE.discoveredZones.includes(zone.id)){
+      SAVE.discoveredZones.push(zone.id); persistSave(); checkQuest();
+    }
     toast(zone.icon + " Je betreedt: " + zone.name, zone.accent, true);
     SFX.uiConfirm();
   }
@@ -1892,7 +2191,7 @@ function updateWorld(dt){
     const dist = Math.hypot(lm.x-p.x, lm.y-p.y);
     if (lm.kind === "kist" && !G.landmarksClaimed[lm.id] && dist < 62){
       G.landmarksClaimed[lm.id] = true;
-      G.gold += 120;
+      addGold(120);
       dropLoot(lm.x, lm.y, 0.45, true);
       toast("🎁 " + lm.name + " gevonden! +120 goud + schat", "#ffd94a", true);
       SFX.loot(4);
@@ -1909,6 +2208,9 @@ function updateWorld(dt){
 // ---------- Update ----------
 function update(dt){
   G.time += dt;
+  G.saveTimer += dt;
+  if (G.saveTimer > 4){ G.saveTimer = 0; persistSave(); checkQuest(); }
+  if (G.talk){ G.talk.t += dt; if (G.talk.t > 4.5) G.talk = null; }
   const s = G.stats, p = G.player;
   // Bewegen
   let dx=0, dy=0;
@@ -1927,6 +2229,7 @@ function update(dt){
     const my = dy/len*s.moveSpeed*speedFactor*dt;
     p.x += mx; p.y += my;
     G.distanceWalked += Math.hypot(mx, my);
+    SAVE.counters.distanceM += Math.hypot(mx, my)/50;
     if (dx) p.flip = dx<0;
     p.anim += dt * (0.6 + speedFactor*0.7);
     if (Math.random() < dt*14)
@@ -1943,12 +2246,13 @@ function update(dt){
 
   // Spawnen (alleen in de open wereld; dungeon heeft eigen golven)
   G.spawnTimer -= dt;
-  if (!G.dungeon && G.spawnTimer <= 0){
+  const safeInVillage = !G.dungeon && inVillage(p.x, p.y);
+  if (!G.dungeon && !safeInVillage && G.spawnTimer <= 0){
     G.spawnTimer = spawnInterval(G.time);
     const n = spawnBatch(G.time);
     for (let i=0;i<n;i++) spawnEnemy(rollEnemyKind(G.time, Math.random));
   }
-  if (!G.dungeon && G.time >= 60 && G.time - G.lastElite >= 60){
+  if (!G.dungeon && !safeInVillage && G.time >= 60 && G.time - G.lastElite >= 60){
     G.lastElite = G.time;
     spawnEnemy("elite");
     toast("⚠ Een wilde Glorimax verschijnt!", "#facc15", true); SFX.elite();
@@ -2073,7 +2377,13 @@ function update(dt){
       const pt = spawnPointAround(p.x, p.y, Math.random);
       e.x = pt.x; e.y = pt.y;
     }
-    if (d < e.r + p.r && e.stun <= 0) dpsSum += ENEMIES[e.kind].dps * (e.dpsMult || 1);
+    // Veilige zone: monsters worden uit het dorp geduwd, geen schade.
+    if (!G.dungeon && inVillage(e.x, e.y)){
+      const vd = Math.hypot(e.x-VILLAGE.x, e.y-VILLAGE.y) || 1;
+      e.x = VILLAGE.x + (e.x-VILLAGE.x)/vd*(VILLAGE.r+30);
+      e.y = VILLAGE.y + (e.y-VILLAGE.y)/vd*(VILLAGE.r+30);
+    }
+    if (!safeInVillage && d < e.r + p.r && e.stun <= 0) dpsSum += ENEMIES[e.kind].dps * (e.dpsMult || 1);
   }
   const list = G.enemies.filter(e=>!e.dead);
   if (list.length <= 160){
@@ -2142,12 +2452,14 @@ function pickup(d){
     let ups = 0;
     while (G.xp >= xpNeeded(G.level)){ G.xp -= xpNeeded(G.level); G.level++; ups++; }
     if (ups > 0){
+      SAVE.counters.maxLevel = Math.max(SAVE.counters.maxLevel, G.level);
+      persistSave(); checkQuest();
       G.pendingLevels += ups;
       G.stats.hp = Math.min(G.stats.maxHP, G.stats.hp + 5*ups);
       openLevelUp();
     }
   } else if (d.type === "gold"){
-    G.gold += Math.round(d.value * (1 + G.goldBonus)); SFX.gold();
+    addGold(d.value * (1 + G.goldBonus) * G.perma.goldMult); SFX.gold();
   } else if (d.type === "wapen"){
     equipWeapon(d.weapon, d.rarity);
   } else if (d.type === "kleding"){
@@ -2192,6 +2504,7 @@ function chooseUpgrade(i){
   else state = "playing";
 }
 function gameOver(){
+  persistSave();
   SFX.gameOver();
   gameOverSelection = 0;
   navRepeat = { dir:0, nextAt:0 };
@@ -2728,6 +3041,8 @@ function drawMinimap(){
     ctx.fillStyle = "#facc15";
     ctx.beginPath(); ctx.arc(pt.x, pt.y, 5, 0, Math.PI*2); ctx.fill();
   }
+  const vp = minimapProject(VILLAGE.x, VILLAGE.y, rect);
+  text("🏠", vp.x, vp.y+5, 14, "#fff");
   const pp = minimapProject(G.player.x, G.player.y, rect);
   ctx.fillStyle = "#fff";
   ctx.strokeStyle = "#e3352c"; ctx.lineWidth = 2.5;
@@ -2761,11 +3076,17 @@ function drawBigMap(){
     const pt = minimapProject(lm.x, lm.y, rect);
     text(lm.kind === "bron" ? "💧" : "🎁", pt.x, pt.y+6, 17, "#fff");
   }
+  const vp2 = minimapProject(VILLAGE.x, VILLAGE.y, rect);
+  text("🏠 Lootdorp", vp2.x, vp2.y+22, 14, "#fff");
   const pp = minimapProject(G.player.x, G.player.y, rect);
   ctx.fillStyle = "#fff"; ctx.strokeStyle = "#e3352c"; ctx.lineWidth = 3;
   ctx.beginPath(); ctx.arc(pp.x, pp.y, 8, 0, Math.PI*2); ctx.fill(); ctx.stroke();
   text("Jij", pp.x, pp.y-16, 14, "#fff");
   const done = Object.keys(G.dungeonsDone).length;
+  { const pr = questProgress(SAVE);
+    text(pr.quest ? "📜 Missie: " + pr.quest.title + "  " + pr.current + "/" + pr.target
+                  : "📜 Alle missies voltooid!",
+         ARENA_W/2, 52+24, 16, "#7dd3fc"); }
   text("Zones verkend: " + G.visitedZones.length + "/9   •   Dungeons: " +
        done + "/" + DUNGEONS.length + "   •   Gelopen: " +
        Math.round(G.distanceWalked/50) + " m",
@@ -2793,10 +3114,19 @@ function drawInteractPrompt(){
   if (G.dungeon){
     if (nearDungeonExit()) label = "🚪 Uitgang verlaten";
   } else {
-    const def = nearestDungeonEntrance();
-    if (def) label = G.dungeonsDone[def.id]
-      ? def.icon + " " + def.name + " — voltooid ✓"
-      : def.icon + " " + def.name + " betreden";
+    const npc = nearestNPC();
+    if (npc) label = npc.role === "wijze"
+      ? npc.icon + " Praat met " + npc.name
+      : npc.icon + " " + npc.name + " — upgrades kopen";
+    else if (nearDailyChest())
+      label = canClaimDaily(SAVE, todayStr()) ? "🎁 Dagelijkse bonus-kist openen"
+                                              : "🎁 Dagkist (morgen weer)";
+    else {
+      const def = nearestDungeonEntrance();
+      if (def) label = G.dungeonsDone[def.id]
+        ? def.icon + " " + def.name + " — voltooid ✓"
+        : def.icon + " " + def.name + " betreden";
+    }
   }
   if (!label) return;
   const key = inputMode === "controller" ? "A" : "E";
@@ -2807,14 +3137,182 @@ function drawInteractPrompt(){
   text(txt, ARENA_W/2, ARENA_H-90, 19, "#ffd94a");
 }
 
+// Lootdorp (v3.1): huisjes, plein, lantaarns, NPC's, dagkist.
+function drawHouse(h){
+  if (!isOnScreen(h.x+h.w/2, h.y+h.h/2, G.cam, 220)) return;
+  drawShadow(h.x+h.w/2, h.y+h.h+10, h.w+30);
+  ctx.fillStyle = h.wall; ctx.fillRect(h.x, h.y+26, h.w, h.h-26);
+  ctx.fillStyle = "rgba(0,0,0,0.10)"; ctx.fillRect(h.x+h.w-22, h.y+26, 22, h.h-26);
+  ctx.fillStyle = h.roof;
+  ctx.beginPath();
+  ctx.moveTo(h.x-14, h.y+34); ctx.lineTo(h.x+h.w/2, h.y-30);
+  ctx.lineTo(h.x+h.w+14, h.y+34); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = "rgba(255,255,255,0.25)";
+  ctx.beginPath();
+  ctx.moveTo(h.x-14, h.y+34); ctx.lineTo(h.x+h.w/2, h.y-30);
+  ctx.lineTo(h.x+h.w/2, h.y+34); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = "#78716c"; ctx.fillRect(h.x+h.w-42, h.y-24, 18, 34); // schoorsteen
+  ctx.fillStyle = "rgba(255,255,255,0.55)";
+  const puff = (performance.now()/900 + h.x) % 1;
+  ctx.beginPath(); ctx.arc(h.x+h.w-33, h.y-34-puff*26, 6+puff*7, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = "#8a5a2b"; ctx.fillRect(h.x+h.w/2-15, h.y+h.h-48, 30, 48); // deur
+  ctx.fillStyle = "#ffd94a"; ctx.fillRect(h.x+h.w/2+7, h.y+h.h-26, 4, 4);
+  for (const wx of [h.x+18, h.x+h.w-42]){
+    ctx.fillStyle = "#fde68a"; ctx.fillRect(wx, h.y+48, 24, 24);
+    ctx.strokeStyle = "#8a5a2b"; ctx.lineWidth = 3; ctx.strokeRect(wx, h.y+48, 24, 24);
+    ctx.beginPath(); ctx.moveTo(wx+12, h.y+48); ctx.lineTo(wx+12, h.y+72); ctx.stroke();
+  }
+  text(h.label, h.x+h.w/2, h.y-42, 16, "#fff");
+}
+function drawNPC(n){
+  if (!isOnScreen(n.x, n.y, G.cam, 140)) return;
+  const bob = Math.sin(performance.now()/420 + n.x)*2;
+  drawShadow(n.x, n.y+26, 46);
+  ctx.fillStyle = n.color; // gewaad
+  ctx.beginPath();
+  ctx.moveTo(n.x-17, n.y+26); ctx.lineTo(n.x-11, n.y-12+bob);
+  ctx.lineTo(n.x+11, n.y-12+bob); ctx.lineTo(n.x+17, n.y+26);
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = "rgba(255,255,255,0.28)"; ctx.fillRect(n.x-3, n.y-10+bob, 6, 34);
+  ctx.fillStyle = "#ffd9b3"; // hoofd
+  ctx.beginPath(); ctx.arc(n.x, n.y-24+bob, 13, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = n.color; // hoed/pet
+  ctx.beginPath(); ctx.arc(n.x, n.y-30+bob, 14, Math.PI, 0); ctx.fill();
+  ctx.fillRect(n.x-17, n.y-32+bob, 34, 5);
+  ctx.fillStyle = "#1f2937"; // ogen
+  ctx.fillRect(n.x-6, n.y-26+bob, 3.5, 4.5); ctx.fillRect(n.x+3, n.y-26+bob, 3.5, 4.5);
+  ctx.strokeStyle = "#9a3412"; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(n.x, n.y-19+bob, 5, 0.15*Math.PI, 0.85*Math.PI); ctx.stroke();
+  const near = nearestNPC() === n;
+  text(n.icon + " " + n.name, n.x, n.y-56+bob, 15, near ? "#ffd94a" : "#fff");
+  if (near){
+    const bb = Math.sin(performance.now()/200)*3;
+    ctx.fillStyle = "#ffd94a";
+    ctx.beginPath(); ctx.arc(n.x+30, n.y-52+bb, 11, 0, Math.PI*2); ctx.fill();
+    text("!", n.x+30, n.y-46+bb, 16, "#231a04");
+  }
+}
+function drawVillage(){
+  if (!isOnScreen(VILLAGE.x, VILLAGE.y, G.cam, VILLAGE.r)) return;
+  // Plein + paden
+  ctx.fillStyle = "rgba(236,210,143,0.85)";
+  ctx.beginPath(); ctx.ellipse(VILLAGE.x, VILLAGE.y, 300, 210, 0, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = "rgba(228,200,126,0.8)";
+  ctx.fillRect(VILLAGE.x-VILLAGE.r, VILLAGE.y-34, VILLAGE.r*2, 68);
+  ctx.fillRect(VILLAGE.x-34, VILLAGE.y-VILLAGE.r, 68, VILLAGE.r*2);
+  // Veilige-zone-ring
+  ctx.strokeStyle = "rgba(125,211,252,0.45)"; ctx.lineWidth = 4;
+  ctx.setLineDash([18, 14]);
+  ctx.beginPath(); ctx.arc(VILLAGE.x, VILLAGE.y, VILLAGE.r, 0, Math.PI*2); ctx.stroke();
+  ctx.setLineDash([]);
+  // Hekjes rond het plein (met openingen op de paden)
+  ctx.fillStyle = "#a9743f";
+  for (let a = 0; a < Math.PI*2; a += 0.09){
+    const deg = a*180/Math.PI;
+    if ([0,90,180,270].some(d=>Math.abs(((deg-d+540)%360)-180) > 168)) continue;
+    const fx = VILLAGE.x + Math.cos(a)*430, fy = VILLAGE.y + Math.sin(a)*350;
+    ctx.fillRect(fx-3, fy-16, 6, 24);
+  }
+  // Fontein/put in het midden
+  drawShadow(VILLAGE.x, VILLAGE.y+22, 110);
+  ctx.fillStyle = "#a8a29e";
+  ctx.beginPath(); ctx.ellipse(VILLAGE.x, VILLAGE.y+8, 52, 20, 0, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = "#38bdf8";
+  ctx.beginPath(); ctx.ellipse(VILLAGE.x, VILLAGE.y+4, 42, 14, 0, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = "rgba(255,255,255,0.8)";
+  const jet = 30 + Math.sin(performance.now()/170)*6;
+  ctx.fillRect(VILLAGE.x-3, VILLAGE.y-jet, 6, jet);
+  ctx.beginPath(); ctx.arc(VILLAGE.x, VILLAGE.y-jet, 9, 0, Math.PI*2); ctx.fill();
+  // Lantaarns
+  for (const [lx,ly] of [[-260,-170],[260,-170],[-260,230],[260,230],[0,-300],[0,320]]){
+    const x = VILLAGE.x+lx, y = VILLAGE.y+ly;
+    ctx.fillStyle = "#44403c"; ctx.fillRect(x-3, y-44, 6, 48);
+    const glow = ctx.createRadialGradient(x,y-50,2,x,y-50,54);
+    glow.addColorStop(0,"rgba(255,200,80,0.55)");
+    glow.addColorStop(1,"rgba(255,180,60,0)");
+    ctx.fillStyle = glow;
+    ctx.beginPath(); ctx.arc(x, y-50, 54, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = "#ffd94a"; ctx.fillRect(x-7, y-58, 14, 16);
+    ctx.strokeStyle = "#44403c"; ctx.lineWidth = 2.5; ctx.strokeRect(x-7, y-58, 14, 16);
+  }
+  for (const h of VILLAGE_HOUSES) drawHouse(h);
+  // Dagelijkse bonus-kist
+  {
+    const c = DAILY_CHEST, ready = canClaimDaily(SAVE, todayStr());
+    drawShadow(c.x, c.y+16, 56);
+    ctx.fillStyle = ready ? "#8a5a2b" : "#6b7280"; ctx.fillRect(c.x-27, c.y-12, 54, 30);
+    ctx.fillStyle = ready ? "#a9743f" : "#4b5563"; ctx.fillRect(c.x-27, c.y-25, 54, 15);
+    ctx.fillStyle = "#ffd94a"; ctx.fillRect(c.x-4, c.y-15, 8, 17);
+    if (ready && Math.sin(performance.now()/220) > 0) text("✨", c.x+32, c.y-26, 19, "#fde047");
+    text("🎁 Dagkist" + (ready ? "" : " ✓"), c.x, c.y-42, 15, ready ? "#ffd94a" : "#94a3b8");
+  }
+  // Dorpsbord
+  ctx.fillStyle = "#8a5a2b"; ctx.fillRect(VILLAGE.x-4, VILLAGE.y-430, 8, 44);
+  panel(VILLAGE.x-120, VILLAGE.y-478, 240, 52, "#ffd94a");
+  text("🏠 Lootdorp — veilig!", VILLAGE.x, VILLAGE.y-444, 19, "#ffd94a");
+  for (const n of NPCS) drawNPC(n);
+}
+function drawTalkBubble(){
+  if (!G.talk) return;
+  const n = G.talk.npc;
+  const sx = n.x - G.cam.x, sy = n.y - G.cam.y - 86;
+  ctx.font = "bold 16px monospace";
+  const words = G.talk.line.split(" "), lines = [];
+  let line = "";
+  for (const w of words){
+    if ((line+" "+w).trim().length > 34 && line){ lines.push(line); line = w; }
+    else line = (line+" "+w).trim();
+  }
+  if (line) lines.push(line);
+  const w = Math.max(...lines.map(l=>ctx.measureText(l).width)) + 36;
+  const h = 34 + lines.length*22;
+  const x = Math.max(12, Math.min(ARENA_W-w-12, sx-w/2));
+  const y = Math.max(70, sy-h);
+  panel(x, y, w, h, n.color);
+  text(n.icon + " " + n.name, x+w/2, y+24, 15, "#ffd94a");
+  lines.forEach((l,i)=> text(l, x+w/2, y+50+i*22, 16, "#fff"));
+}
+function drawShop(){
+  drawGame();
+  ctx.fillStyle = "rgba(5,8,20,0.68)"; ctx.fillRect(0,0,ARENA_W,ARENA_H);
+  const items = shopItems();
+  panel(ARENA_W/2-430, 84, 860, 540, "#ffd94a");
+  text(shopNpc.icon + " " + shopNpc.name + " — permanente upgrades",
+       ARENA_W/2, 132, 28, "#ffd94a");
+  text("🪙 Bank: " + SAVE.bank + " goud   •   upgrades blijven tussen runs!",
+       ARENA_W/2, 166, 18, "#ffe9a8");
+  items.forEach((up,i)=>{
+    const y = 196 + i*86, sel = i===shopSelection;
+    const level = permaLevel(SAVE, up.id), price = permaPrice(up, level);
+    if (sel){
+      ctx.fillStyle = "rgba(255,217,74,0.16)";
+      ctx.fillRect(ARENA_W/2-400, y-8, 800, 76);
+      ctx.strokeStyle = "#ffd94a"; ctx.lineWidth = 3;
+      ctx.strokeRect(ARENA_W/2-400, y-8, 800, 76);
+      text("▶", ARENA_W/2-372, y+38, 24, "#ffd94a");
+    }
+    text(up.icon + " " + up.name, ARENA_W/2-340, y+24, 21,
+         sel ? "#ffd94a" : "#fff", "left");
+    text(up.desc, ARENA_W/2-340, y+52, 15, "#aab", "left");
+    const pips = "●".repeat(level) + "○".repeat(up.max-level);
+    text(pips + "  " + level + "/" + up.max, ARENA_W/2+180, y+38, 17, "#7dd3fc");
+    text(price === null ? "MAX" : "🪙 " + price, ARENA_W/2+380, y+38, 20,
+         price === null ? "#94a3b8" : (SAVE.bank >= price ? "#ffd94a" : "#f87171"), "right");
+  });
+  text(inputMode==="controller"
+        ? "◀ ▶ kiezen   •   A = kopen   •   B = sluiten"
+        : "◀ ▶ of ↑ ↓ kiezen   •   Enter = kopen   •   Esc = sluiten",
+       ARENA_W/2, 600, 18, "#fff");
+}
+
 function drawGame(){
   ctx.save();
   if (G.shake > 0.2)
     ctx.translate((Math.random()-0.5)*G.shake*2, (Math.random()-0.5)*G.shake*2);
   ctx.translate(-G.cam.x, -G.cam.y);
-  const decor = G.dungeon ? [] : visibleDecor();
+  const decor = G.dungeon ? [] : visibleDecor().filter(it=>!inVillage(it.x,it.y));
   if (G.dungeon) drawDungeonGround();
-  else { drawWorldGround(); drawEntrancesAndLandmarks(); }
+  else { drawWorldGround(); drawVillage(); drawEntrancesAndLandmarks(); }
   for (const it of decor) if (it.y <= G.player.y) drawDecorItem(it);
   const p = G.player;
   // Drops: XP-sterretjes, goudmunten en rood-witte monsterballen
@@ -3095,6 +3593,7 @@ function drawGame(){
   drawHUD();
   drawEliteArrow();
   drawInteractPrompt();
+  drawTalkBubble();
   if (G.mapOpen) drawBigMap();
   // Toasts als RPG-paneeltjes met gekleurde rand
   G.toasts.forEach((t,i)=>{
@@ -3224,7 +3723,7 @@ function drawHUD(){
   panel(ARENA_W/2-72, 8, 144, 46, "#e3352c");
   text(fmtTime(G.time), ARENA_W/2, 40, 28, "#ffe9a8");
   panel(ARENA_W-306, 8, 296, 76, "#2dd4bf");
-  text("Kills: "+G.kills+"   Goud: "+G.gold, ARENA_W-24, 30, 17, "#ffd94a", "right");
+  text("Kills: "+G.kills+"   Goud: "+G.gold+"   Bank: "+SAVE.bank, ARENA_W-24, 30, 16, "#ffd94a", "right");
   const weapon = weaponById(G.weapon);
   const eff = effectiveWeapon(G.cls, weapon, s);
   text("🔫 "+weapon.name+"  •  "+Math.round(eff.dps)+" DPS",
@@ -3235,6 +3734,17 @@ function drawHUD(){
   if (weapon.spinup && G.spin > 0.02)
     bar(ARENA_W-184, 88, 160, 7, G.spin, "#ffb020");
   if (G.combo >= 5) text("⭐ Combo "+G.combo+"x", ARENA_W/2, 78, 18, "#ffb020");
+  { // Missie-tracker onder de timer
+    const pr = questProgress(SAVE);
+    const label = pr.quest
+      ? "📜 " + pr.quest.icon + " " + pr.quest.title + "  " + pr.current + "/" + pr.target +
+        "  (+" + pr.quest.reward + " goud)"
+      : "📜 Alle missies voltooid! 👑";
+    ctx.font = "bold 15px monospace";
+    const w = ctx.measureText(label).width + 36;
+    panel(ARENA_W/2-w/2, 60, w, 32, "#7dd3fc");
+    text(label, ARENA_W/2, 82, 15, "#cfe8ff");
+  }
   // Outfit-icoontjes linksonder (leeg slot = grijs vakje)
   CLOTHING_SLOTS.forEach((slot,i)=>{
     const item = G.clothing[slot], x = 16 + i*46, y = ARENA_H-52;
@@ -3254,7 +3764,7 @@ function drawHUD(){
     text(ready ? (inputMode==="controller" ? "RB = gooien!" : "G = gooien!")
                : (Math.round(G.grenade.timer*10)/10)+"s",
          gx+228, gy+24, 15, ready ? "#ffd94a" : "#94a3b8", "right");
-    bar(gx+14, gy+34, 214, 10, 1 - G.grenade.timer/gst.cooldown,
+    bar(gx+14, gy+34, 214, 10, 1 - G.grenade.timer/(gst.cooldown*G.perma.grenadeCdMult),
         ready ? "#ffb020" : "#38bdf8");
     if (ready && Math.sin(performance.now()/160) > 0.4){
       ctx.strokeStyle = "rgba(255,217,74,0.9)"; ctx.lineWidth = 3;
@@ -3310,7 +3820,7 @@ function drawMenu(){
   drawArena();
   drawVignette();
   text("FOREVER LOOT", ARENA_W/2, 68, 60, "#e3352c");
-  text("v3.0 Open Wereld + Dungeons — verken 9 zones, vind 6 dungeons! 🗺️",
+  text("v3.1 Lootdorp + Missies — koop permanente upgrades, word een legende! 🏠",
        ARENA_W/2, 106, 20, "#14532d");
   // Klassekaarten met geanimeerde voorbeeld-figuurtjes
   CLASS_ORDER.forEach((cls,i)=>{
@@ -3343,12 +3853,13 @@ function drawMenu(){
   text(inputMode==="controller" ? "Linker stick of D-pad bewegen, aanvallen gaat automatisch"
                                 : "WASD/pijltjes bewegen, aanvallen gaat automatisch",
        ARENA_W/2, y, 15, "#aab"); y += 27;
-  text("🗺️ Loop de wereld in: bos, woestijn, sneeuw, vulkaan… verder = gevaarlijker + betere loot",
-       ARENA_W/2, y, 15, "#ffd94a"); y += 27;
-  text(inputMode==="controller"
-        ? "💣 Handgranaat gooit automatisch naar groepen — RB/RT gooit direct!"
-        : "💣 Handgranaat gooit automatisch naar groepen — G gooit direct!",
-       ARENA_W/2, y, 15, "#ffb020"); y += 27;
+  { const pr = questProgress(SAVE);
+    text("🏠 Start in Lootdorp (veilig): praat, koop upgrades, open de dagkist  •  🪙 Bank: " +
+         SAVE.bank + " goud", ARENA_W/2, y, 15, "#ffd94a"); y += 27;
+    text(pr.quest ? "📜 Missie: " + pr.quest.title + "  " + pr.current + "/" + pr.target +
+                    "  (+" + pr.quest.reward + " goud)"
+                  : "📜 Alle missies voltooid! 👑",
+         ARENA_W/2, y, 15, "#7dd3fc"); y += 27; }
   text("🏰 Dungeons in de wereld: golven + mini-baas + schat  •  ⭐ Glorimax elke minuut",
        ARENA_W/2, y, 15, "#bbf7d0"); y += 27;
   text(inputMode==="controller" ? "Menu pauze  •  Y kaart  •  A dungeon betreden  •  Select opnieuw"
@@ -3402,7 +3913,7 @@ function drawGameOver(){
   const lines = [
     ["GAME OVER", 48, "#ff4444"],
     [CLASSES[G.cls].name+" overleefde "+fmtTime(G.time), 22, "#fff"],
-    ["Kills: "+G.kills+"   Level: "+G.level+"   Goud: "+G.gold, 20, "#ffd94a"],
+    ["Kills: "+G.kills+"   Level: "+G.level+"   Goud: "+G.gold+"   Bank: "+SAVE.bank, 20, "#ffd94a"],
     ["Beste combo: "+G.bestCombo+"x", 18, "#ffb020"],
     ["🗺️ Zones: "+G.visitedZones.length+"/9  •  Dungeons: "+
      Object.keys(G.dungeonsDone).length+"/"+DUNGEONS.length+
@@ -3422,6 +3933,7 @@ function drawGameOver(){
 function draw(){
   ctx.setTransform(RENDER_SCALE, 0, 0, RENDER_SCALE, 0, 0);
   if (state==="menu") drawMenu();
+  else if (state==="shop") drawShop();
   else if (state==="levelup") drawLevelUp();
   else if (state==="gameover") drawGameOver();
   else {
@@ -3449,6 +3961,16 @@ function draw(){
       lines.push(["🗺️ Zones verkend: " + G.visitedZones.length + "/9  •  Dungeons: " +
         Object.keys(G.dungeonsDone).length + "/" + DUNGEONS.length +
         "  •  Gelopen: " + Math.round(G.distanceWalked/50) + " m", 16, "#7dd3fc"]);
+      { const pr = questProgress(SAVE);
+        lines.push([pr.quest ? "📜 Missie: " + pr.quest.title + "  " + pr.current + "/" +
+                    pr.target + "  (+" + pr.quest.reward + " goud)"
+                    : "📜 Alle missies voltooid! 👑", 16, "#7dd3fc"]);
+        const ach = unlockedAchievements(SAVE);
+        lines.push(["🏅 Prestaties (" + ach.length + "/" + ACHIEVEMENTS.length + "): " +
+          (ach.length ? ach.map(a=>a.icon+" "+a.name).join(" • ") : "nog geen — speel verder!"),
+          14, "#fde68a"]);
+        lines.push(["🪙 Bank: " + SAVE.bank + " goud — koop permanente upgrades in Lootdorp 🏠",
+          15, "#ffd94a"]); }
       lines.push([promptLine("pause"),18,"#cfe8ff"]);
       overlay(lines);
     }
@@ -3478,6 +4000,11 @@ function doAction(action){
     else if (action==="map" || action==="choice2") G.mapOpen = true;
     else if (action==="pause" || action==="back") state = "paused";
     else if (action==="restart") startRun();
+  } else if (state === "shop"){
+    const n = shopItems().length;
+    if (navDir) shopSelection = moveSelection(shopSelection, navDir, n);
+    else if (action==="confirm") buySelected();
+    else if (action==="back" || action==="pause") state = "playing";
   } else if (state === "paused"){
     if (action==="pause" || action==="back" || action==="confirm") state = "playing";
     else if (action==="restart") startRun();
@@ -3509,7 +4036,7 @@ window.addEventListener("keydown", (ev)=>{
   if (k === "e" && state === "playing"){ doAction("interact"); return; }
   if (k === "tab" && state === "playing"){ doAction("map"); return; }
   if ((k==="arrowleft"||k==="arrowright") &&
-      (state==="menu"||state==="levelup"||state==="gameover"))
+      (state==="menu"||state==="levelup"||state==="gameover"||state==="shop"))
     doAction(k==="arrowleft" ? "navLeft" : "navRight");
   else if (k==="1") doAction("choice1");
   else if (k==="2") doAction("choice2");
@@ -3526,6 +4053,7 @@ window.addEventListener("keydown", (ev)=>{
 window.addEventListener("keyup", (ev)=>{ keys[ev.key.toLowerCase()] = false; });
 window.addEventListener("blur", ()=>{
   keys = {};
+  persistSave();
   if (state === "playing") state = "paused";
 });
 // Muis/trackpad (Steam Controller-trackpad komt als muis binnen):
@@ -3560,6 +4088,15 @@ canvas.addEventListener("click", (ev)=>{
   if (state === "menu"){
     if (i>=0) selectedClass = CLASS_ORDER[i];
     startRun();
+  } else if (state === "shop"){
+    const p = canvasPoint(ev);
+    if (p){
+      const idx = Math.floor((p.y-188)/86);
+      if (idx>=0 && idx<shopItems().length &&
+          p.x>ARENA_W/2-400 && p.x<ARENA_W/2+400){
+        shopSelection = idx; buySelected();
+      }
+    }
   } else if (state === "levelup" && i>=0){
     selectedChoice = i;
     chooseUpgrade(i);
@@ -3598,7 +4135,7 @@ function pollGamepad(){
     inputMode = nextInputMode(inputMode, "gamepad");
   // Keuzeschermen: D-pad/stick links-rechts bladert door de kaarten,
   // met herhaling bij vasthouden. A bevestigt (via "confirm" hieronder).
-  if (state==="menu" || state==="levelup" || state==="gameover"){
+  if (state==="menu" || state==="levelup" || state==="gameover" || state==="shop"){
     const step = selectionNavStep(navRepeat, gamepadNavDirection(pad),
                                   performance.now());
     navRepeat = step.nav;
