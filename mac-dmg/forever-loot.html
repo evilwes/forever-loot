@@ -1,0 +1,3633 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Forever Loot v3.0 — Open Wereld + Dungeons</title>
+<style>
+  html, body { margin:0; padding:0; height:100%; overflow:hidden;
+    background:linear-gradient(#7ec8e3 0%, #a8dcb0 55%, #79c25f 100%); }
+  #wrap { display:flex; align-items:center; justify-content:center; height:100%; }
+  canvas { image-rendering: pixelated; background:#79c25f; box-shadow:0 0 40px #000; }
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="game" width="1920" height="1080"></canvas></div>
+<script>
+"use strict";
+/* Forever Loot v3.0 Open Wereld + Dungeons — monster-survival voor Wesley
+   (Linux/CachyOS + SteamOS). Eigen monster-ontwerpen en namen,
+   alleen geïnspireerd op de vrolijke zakmonster-stijl.
+   Spelregels en constanten overgenomen uit de Mac-versie
+   (~/workspace/mac-games/forever-loot/GameLogic.swift). */
+
+// ---------- Pure spelregels (testbaar zonder browser) ----------
+// v2.3: logische arena 1280x720 (16:9). Met render-schaal 1.5 is de
+// interne canvas-resolutie exact 1920x1080. Op het Steam Deck-scherm
+// (1280x800) schaalt fitCanvas het beeld netjes naar 1280x720 met de
+// lucht/gras-achtergrond als vulling (geen zwarte balken, geen
+// vervorming). Wereld-snelheden/stralen zijn ~12,5% opgeschaald t.o.v.
+// de oude 960x640-arena zodat de moeilijkheid vergelijkbaar blijft.
+const ARENA_W = 1280, ARENA_H = 720;
+const RENDER_W = 1920, RENDER_H = 1080; // ARENA x 1.5
+// Hoe groot het canvas op het scherm wordt: zo groot mogelijk binnen
+// het venster, altijd 16:9 (nooit uitgerekt).
+function fitRect(viewW, viewH){
+  const scale = Math.min(viewW/ARENA_W, viewH/ARENA_H);
+  return { w: Math.floor(ARENA_W*scale), h: Math.floor(ARENA_H*scale), scale };
+}
+
+const CLASSES = {
+  ridder:   { name:"Ridder",   desc:"Trainer in rood, stevig, +15% wapenschade",
+              maxHP:100, damage:14,  fireRate:2.0,  moveSpeed:236, magnet:101,
+              attack:"vuurbal", maxTargets:1, falloff:[1] },
+  tovenaar: { name:"Tovenaar", desc:"Trainer in paars, weinig HP, kogels ketenen",
+              maxHP:70,  damage:19,  fireRate:0.95, moveSpeed:219, magnet:118,
+              attack:"kettingbliksem", maxTargets:3, falloff:[1,0.3,0.15] },
+  jager:    { name:"Jager",    desc:"Trainer in groen, snel, +15% vuursnelheid",
+              maxHP:80,  damage:7.5, fireRate:2.55, moveSpeed:259, magnet:101,
+              attack:"pijl", maxTargets:3, falloff:[1,0.35,0.15] },
+};
+const CLASS_ORDER = ["ridder","tovenaar","jager"];
+
+// Eigen zakmonsters (v2.1 Monster-editie): originele ontwerpen/namen.
+// Interne sleutels en alle stats zijn ongewijzigd t.o.v. v2.0.
+const ENEMIES = {
+  slijm:  { name:"Plonsie",   type:"water",  color:"#38bdf8", hp:18,  speed:70, dps:8,  xp:1,  gold:1,   loot:0.021, r:16 },
+  skelet: { name:"Boebot",    type:"spook",  color:"#a78bfa", hp:30,  speed:99, dps:12, xp:2,  gold:2,   loot:0.035, r:17 },
+  ork:    { name:"Knorrex",   type:"beest",  color:"#fb923c", hp:70,  speed:62, dps:20, xp:4,  gold:5,   loot:0.07,  r:23 },
+  elite:  { name:"Glorimax",  type:"legende",color:"#facc15", hp:380, speed:54, dps:35, xp:40, gold:100, loot:1.0,   r:41 },
+};
+
+const RARITIES = [
+  { id:"grijs",  name:"Grijs",  weight:40, mult:1,   color:"#9e9e9e" },
+  { id:"wit",    name:"Wit",    weight:30, mult:1.8, color:"#ffffff" },
+  { id:"groen",  name:"Groen",  weight:18, mult:3,   color:"#1eff00" },
+  { id:"blauw",  name:"Blauw",  weight:8,  mult:5,   color:"#0070dd" },
+  { id:"paars",  name:"Paars",  weight:3,  mult:8,   color:"#a335ee" },
+  { id:"oranje", name:"Oranje", weight:1,  mult:14,  color:"#ff8000" },
+];
+const STATS = [
+  { id:"schade",       name:"schade",       base:2 },
+  { id:"vuursnelheid", name:"vuursnelheid", base:0.15 },
+  { id:"snelheid",     name:"loopsnelheid", base:9 },
+  { id:"maxHP",        name:"max HP",       base:10 },
+  { id:"magneet",      name:"magneet",      base:17 },
+];
+const LOOT_PREFIX = ["Zwaard","Bijl","Staf","Boog","Dolk","Hamer","Schild","Helm",
+  "Mantel","Laarzen","Ring","Amulet","Knots","Speer","Kruisboog","Toverstok"];
+const LOOT_SUFFIX = ["van de Eeuwige Vlam","van de Verloren Koning","van het Diepe Woud",
+  "van de Bloedmaan","van de Storm","van het Gouden Hart","van de Schaduw",
+  "van de Dageraad","van de IJzeren Vuist","van de Fluisterende Wind",
+  "van het Vergeten Rijk","van de Sterren","van de Draak","van de Nachtwacht",
+  "van het Eeuwige Loot"];
+const LEGENDARY = ["Vlammenzwaard van de Eerste Ridder","Hart van de Eeuwige Draak",
+  "Kroon van het Verloren Rijk","Bliksemhamer van de Stormgod","Zielenvanger van de Nacht"];
+
+// ---------- Moderne wapens (v1.1) ----------
+// tier = index in RARITIES. damage = per kogel/hagelkorrel, pellets =
+// kogels per schot, spread = totale waaier in radialen, pierce = aantal
+// vijanden dat een kogel raakt, aoe = explosie-straal (0 = geen).
+const WEAPONS = [
+  { id:"pistool",       name:"Pistool",       tier:0, damage:9,   fireRate:3.0,  pellets:1, spread:0.03, bulletSpeed:700,  pierce:1, aoe:0,  life:0.9, shake:0,   color:"#ffe08a", desc:"Betrouwbaar startwapen" },
+  { id:"revolver",      name:"Revolver",      tier:1, damage:17,  fireRate:2.2,  pellets:1, spread:0.01, bulletSpeed:855,  pierce:1, aoe:0,  life:0.9, shake:1,   color:"#ffd94a", desc:"Zware klappen, precies" },
+  { id:"shotgun",       name:"Shotgun",       tier:2, damage:6.5, fireRate:0.95, pellets:7, spread:0.42, bulletSpeed:630,  pierce:1, aoe:0,  life:0.45,shake:3,   color:"#ffb020", desc:"Hagelwaaier, dichtbij dodelijk" },
+  { id:"smg",           name:"SMG",           tier:2, damage:5,   fireRate:8.0,  pellets:1, spread:0.13, bulletSpeed:745,  pierce:1, aoe:0,  life:0.8, shake:0.5, color:"#ffe08a", desc:"Kogelsproei met spreiding" },
+  { id:"aanvalsgeweer", name:"Aanvalsgeweer", tier:3, damage:11,  fireRate:4.6,  pellets:1, spread:0.05, bulletSpeed:925,  pierce:1, aoe:0,  life:1.0, shake:1,   color:"#cfe8ff", desc:"Gebalanceerd en sterk" },
+  { id:"sniper",        name:"Sniper",        tier:4, damage:95,  fireRate:0.55, pellets:1, spread:0,    bulletSpeed:1575, pierce:5, aoe:0,  life:1.0, shake:4,   color:"#a5f3fc", desc:"Enorme schade, boort door alles" },
+  { id:"raketwerper",   name:"Raketwerper",   tier:4, damage:58,  fireRate:0.85, pellets:1, spread:0.02, bulletSpeed:485,  pierce:1, aoe:107, life:1.6, shake:6,   color:"#ff7b1c", desc:"Explosies met splash-schade" },
+  { id:"minigun",       name:"Minigun",       tier:4, damage:4.6, fireRate:12.0, pellets:1, spread:0.16, bulletSpeed:810,  pierce:1, aoe:0,  life:0.85,shake:1.5, color:"#ffe08a", desc:"Spin-up, daarna kogelsproei", spinup:true },
+  { id:"railgun",       name:"Railgun",       tier:5, damage:145, fireRate:0.75, pellets:1, spread:0,    bulletSpeed:0,    pierce:99,aoe:0,  life:0,   shake:7,   color:"#22d3ee", desc:"Legendarisch: straal door alles heen", hitscan:true },
+  { id:"plasma",        name:"Plasma-kanon",  tier:5, damage:27,  fireRate:3.0,  pellets:1, spread:0.04, bulletSpeed:585,  pierce:2, aoe:52, life:1.2, shake:3,   color:"#e879f9", desc:"Legendarisch: plasma met splash" },
+];
+function weaponById(id){ return WEAPONS.find(w=>w.id===id) || WEAPONS[0]; }
+function weaponsForTier(tier){ return WEAPONS.filter(w=>w.tier===tier); }
+// DPS als alle kogels raken (shotgun dus alleen van dichtbij).
+function weaponDPS(w){ return w.damage * w.pellets * w.fireRate; }
+// Score om te bepalen of een drop een upgrade is (AoE/doorboring telt mee).
+function weaponScore(w){
+  return weaponDPS(w) * (1 + Math.min(w.pierce-1,4)*0.12 + (w.aoe?0.35:0)) + w.tier*4;
+}
+function rollWeapon(rnd, luck, minTier){
+  let rarity = rollRarity(rnd, luck);
+  let tier = Math.max(rarity.id==="oranje"?5:RARITIES.indexOf(rarity), minTier||0);
+  // Grijs/wit hebben maar één wapen; val terug op dichtstbijzijnde tier met keuze.
+  let pool = weaponsForTier(tier);
+  while (!pool.length && tier > 0){ tier--; pool = weaponsForTier(tier); }
+  const weapon = pool[Math.floor(rnd()*pool.length)];
+  return { weapon, rarity: RARITIES[weapon.tier] };
+}
+// Effectieve stats: wapen × loot/upgrade-vermenigvuldigers × klassebonus.
+function effectiveWeapon(cls, weapon, stats){
+  const c = CLASSES[cls];
+  const dmgMult = stats.damage / c.damage;
+  const rateMult = stats.fireRate / c.fireRate;
+  let damage = weapon.damage * dmgMult;
+  let fireRate = weapon.fireRate * rateMult;
+  let pierce = weapon.pierce;
+  if (cls === "ridder") damage *= 1.15;
+  if (cls === "jager"){ fireRate *= 1.15; if (pierce < 99) pierce += 1; }
+  fireRate = Math.min(fireRate, 16);
+  const extra = Math.max(0, (stats.projectiles||1) - 1);
+  const pellets = weapon.pellets + extra * (weapon.id==="shotgun" ? 2 : 1);
+  return { damage, fireRate, pellets, pierce,
+           dps: damage * pellets * fireRate,
+           chain: cls === "tovenaar" && !weapon.aoe && !weapon.hitscan };
+}
+
+// ---------- Kleding (v1.2) ----------
+// Vijf slots; naam en stat-sterkte hangen af van de zeldzaamheid (tier).
+// Beter stuk (hogere of gelijke tier) vervangt het oude in dat slot.
+const CLOTHING_SLOTS = ["hoofd","romp","voeten","handen","extra"];
+const CLOTHING = {
+  hoofd:  { label:"Hoofd",  icon:"🧢", names:["Pet","Cap","Tactische helm","Kevlar helm","Nachtkijker","Gouden kroon"],
+            desc:"+kritieke kans (2x schade)" },
+  romp:   { label:"Romp",   icon:"🦺", names:["T-shirt","Hoodie","Tactisch vest","Kogelvrij vest","Exo-pantser","Drakenpantser"],
+            desc:"+max HP en schade-reductie" },
+  voeten: { label:"Voeten", icon:"👟", names:["Slippers","Sneakers","Hardloopschoenen","Tactische laarzen","Turbo-sneakers","Gevleugelde laarzen"],
+            desc:"+loopsnelheid" },
+  handen: { label:"Handen", icon:"🧤", names:["Wanten","Handschoenen","Tactische handschoenen","Carbon handschoenen","Robothanden","Bliksemhandschoenen"],
+            desc:"+vuursnelheid" },
+  extra:  { label:"Extra",  icon:"🎒", names:["Rugzakje","Rugzak","Tactische rugzak","Cape","Supercape","Eeuwige cape"],
+            desc:"+magneet en +goud" },
+};
+function clothingBonus(slot, tier){
+  const mult = RARITIES[tier].mult;
+  const b = { maxHP:0, moveSpeed:0, fireRate:0, magnet:0, crit:0, reduction:0, gold:0 };
+  if (slot==="hoofd") b.crit = 0.02 * mult;                    // oranje: 28%
+  else if (slot==="romp"){ b.maxHP = 6*mult; b.reduction = 0.012*mult; } // oranje: +84 HP, 17% reductie
+  else if (slot==="voeten") b.moveSpeed = 4.5*mult;            // oranje: +63
+  else if (slot==="handen") b.fireRate = 0.05*mult;            // oranje: +0.7/s basis
+  else if (slot==="extra"){ b.magnet = 9*mult; b.gold = 0.03*mult; }     // oranje: +126 magneet, +42% goud
+  return b;
+}
+function makeClothing(slot, tier){
+  return { slot, tier, name: CLOTHING[slot].names[tier], rarity: RARITIES[tier],
+           bonus: clothingBonus(slot, tier) };
+}
+function rollClothing(rnd, luck, minTier){
+  const rarity = rollRarity(rnd, luck);
+  const tier = Math.max(RARITIES.indexOf(rarity), minTier||0);
+  const slot = CLOTHING_SLOTS[Math.floor(rnd()*CLOTHING_SLOTS.length)];
+  return makeClothing(slot, tier);
+}
+function clothingSummary(item){
+  const b = item.bonus, parts = [];
+  if (b.crit) parts.push("+"+Math.round(b.crit*100)+"% kritiek");
+  if (b.maxHP) parts.push("+"+Math.round(b.maxHP)+" max HP, -"+Math.round(b.reduction*100)+"% schade");
+  if (b.moveSpeed) parts.push("+"+Math.round(b.moveSpeed)+" snelheid");
+  if (b.fireRate) parts.push("+"+(Math.round(b.fireRate*100)/100)+" vuursnelheid");
+  if (b.magnet) parts.push("+"+Math.round(b.magnet)+" magneet, +"+Math.round(b.gold*100)+"% goud");
+  if (item.tier===5 && item.slot==="hoofd") parts.push("overleef 1 dodelijke klap");
+  if (item.tier===5 && item.slot==="extra") parts.push("+10% snelheid");
+  return item.name + " (" + parts.join(", ") + ")";
+}
+// Totale kledingbonus van een outfit {slot: item|null}, met caps.
+function outfitBonus(outfit){
+  const total = { maxHP:0, moveSpeed:0, fireRate:0, magnet:0, crit:0, reduction:0, gold:0 };
+  for (const slot of CLOTHING_SLOTS){
+    const item = outfit && outfit[slot];
+    if (!item) continue;
+    for (const k in total) total[k] += item.bonus[k] || 0;
+    if (slot==="extra" && item.tier===5) total.moveSpeed += 24; // cape: +10% van ~236
+  }
+  total.crit = Math.min(total.crit, 0.5);
+  total.reduction = Math.min(total.reduction, 0.45);
+  return total;
+}
+
+const UPGRADES = [
+  { id:"schade",       title:"+25% schade" },
+  { id:"vuursnelheid", title:"+20% vuursnelheid" },
+  { id:"snelheid",     title:"+12% loopsnelheid" },
+  { id:"maxHP",        title:"+25 max HP en genees 25" },
+  { id:"magneet",      title:"+68 magneetstraal" },
+  { id:"extra",        title:"+1 projectiel per schot" },
+];
+function upgradeTitle(u, cls) {
+  if (u.id === "granaat") return "💣 Handgranaat: " + u.grenade.title +
+    " — " + u.grenade.desc;
+  if (u.id === "wapen") return "🔫 Nieuw wapen: " + u.weapon.name +
+    " (" + RARITIES[u.weapon.tier].name + ") — " + u.weapon.desc;
+  if (u.id === "kleding") return CLOTHING[u.clothing.slot].icon + " " +
+    clothingSummary(u.clothing) + " [" + u.clothing.rarity.name + "]";
+  if (u.id !== "extra") return u.title;
+  return "+1 kogel per schot";
+}
+
+
+// ---------- Handgranaten (v2.3) ----------
+// Groepsrem: periodiek een granaat naar de grootste groep vijanden.
+// Automatisch gooien zodra de cooldown klaar is én er een groep van
+// minstens GRENADE_AUTO_MIN bij elkaar staat (of een elite); handmatig
+// gooien kan altijd als de cooldown klaar is (G / RB / RT).
+// Explosie doet AoE-schade met knockback + korte verdoving, zodat een
+// groep even wordt tegengehouden in plaats van meteen weggevaagd.
+const GRENADE_BASE = { damage:55, radius:122, cooldown:7, knockback:300,
+                       stun:0.9, flight:0.65 };
+const GRENADE_AUTO_MIN = 3; // groep vanaf deze grootte = auto-worp waard
+const GRENADE_UPGRADES = [
+  { id:"extra",    title:"+1 handgranaat per worp",        max:3,
+    desc:"Gooi een extra granaat tegelijk" },
+  { id:"schade",   title:"+40% granaatschade",             max:5,
+    desc:"Hardere explosies" },
+  { id:"radius",   title:"+25% explosie-straal",           max:4,
+    desc:"Grotere knal, meer monsters geraakt" },
+  { id:"cooldown", title:"-18% granaat-cooldown",          max:4,
+    desc:"Vaker gooien" },
+  { id:"cluster",  title:"Clustergranaten",                max:3,
+    desc:"Explosie splitst in extra bommetjes" },
+  { id:"vries",    title:"Vriesgranaat",                   max:2,
+    desc:"Bevriest de groep even helemaal" },
+  { id:"brand",    title:"Brandgranaat",                   max:3,
+    desc:"Laat een vuurpoel achter" },
+  { id:"magneet",  title:"Magnetische granaat",            max:2,
+    desc:"Trekt monsters samen vóór de knal" },
+];
+function newGrenadeState(){
+  return { timer:2.5, extra:0, schade:0, radius:0, cooldown:0,
+           cluster:0, vries:0, brand:0, magneet:0, thrown:0 };
+}
+// Effectieve granaat-stats. dmgScale = schade-groei van de speler
+// (stats.damage / klasse-basis), gedempt met macht 0.7 zodat granaten
+// later relevant blijven zonder het wapen te overvleugelen.
+function grenadeStats(g, dmgScale){
+  g = g || newGrenadeState();
+  const scale = Math.pow(Math.max(0.2, dmgScale || 1), 0.7);
+  return {
+    count: 1 + g.extra,
+    damage: GRENADE_BASE.damage * Math.pow(1.4, g.schade) * scale,
+    radius: GRENADE_BASE.radius * Math.pow(1.25, g.radius),
+    cooldown: GRENADE_BASE.cooldown * Math.pow(0.82, g.cooldown),
+    knockback: GRENADE_BASE.knockback,
+    stun: GRENADE_BASE.stun,
+    cluster: g.cluster,               // 0 = geen, anders 2+level bommetjes
+    freeze: g.vries ? 1.2 + 0.6*g.vries : 0,
+    fireDps: g.brand ? (16 + 10*g.brand) * scale : 0,
+    fireLife: g.brand ? 2.5 + g.brand : 0,
+    magnetRadius: g.magneet ? GRENADE_BASE.radius * (1.5 + 0.4*g.magneet) : 0,
+    magnetTime: g.magneet ? 0.5 : 0,
+  };
+}
+function grenadeUpgradeById(id){ return GRENADE_UPGRADES.find(u=>u.id===id) || null; }
+function availableGrenadeUpgrades(g){
+  return GRENADE_UPGRADES.filter(u => (g[u.id]||0) < u.max);
+}
+// Past een granaat-upgrade toe; false als hij al op max zit.
+function applyGrenadeUpgrade(g, id){
+  const u = grenadeUpgradeById(id);
+  if (!u || (g[id]||0) >= u.max) return false;
+  g[id] = (g[id]||0) + 1;
+  return true;
+}
+function grenadeLevel(g){
+  return GRENADE_UPGRADES.reduce((a,u)=>a+(g[u.id]||0), 0);
+}
+// Beste doelwit: het monster met de meeste buren binnen de explosie-
+// straal (elite telt extra zwaar mee). Geeft {x,y,count,elite} of null.
+function findGrenadeTarget(enemies, radius){
+  let best = null;
+  for (const e of enemies){
+    if (e.dead) continue;
+    let count = 0, elite = false;
+    for (const o of enemies){
+      if (o.dead) continue;
+      if (Math.hypot(o.x-e.x, o.y-e.y) <= radius){
+        count += o.kind === "elite" ? 2 : 1;
+        if (o.kind === "elite") elite = true;
+      }
+    }
+    if (!best || count > best.count)
+      best = { x:e.x, y:e.y, count, elite };
+  }
+  return best;
+}
+// Mag de auto-worp? Alleen bij een echte groep of een elite, zodat de
+// granaat niet aan één Plonsie wordt verspild.
+function grenadeAutoReady(target){
+  return !!target && (target.count >= GRENADE_AUTO_MIN || target.elite);
+}
+// Gemiddelde DPS-bijdrage tegen een groep (balans-check in tests).
+function grenadeGroupDPS(g, dmgScale, groupSize){
+  const st = grenadeStats(g, dmgScale);
+  return st.damage * st.count * Math.max(1, groupSize||1) / st.cooldown;
+}
+
+const MAX_CONTACT_DPS = 34;
+function spawnInterval(t){ return Math.max(0.68, 1.55 - t*0.005); }
+function spawnBatch(t){ return Math.min(5, 1 + Math.floor(t/90)); }
+function hpMultiplier(t){
+  // Iets steiler dan v1.0: moderne wapens doen later ~2x zoveel schade.
+  const late = Math.pow(1.15, Math.max(0, t-300)/60);
+  return Math.pow(1.065, t/10) * late;
+}
+function speedMultiplier(t){ return Math.min(1.6, 1 + t*0.002); }
+function rollEnemyKind(t, rnd){
+  const ork = Math.min(0.30, Math.max(0, (t-60)/600));
+  const skelet = Math.min(0.45, 0.15 + t/400);
+  const roll = rnd();
+  if (roll < ork) return "ork";
+  if (roll < ork + skelet) return "skelet";
+  return "slijm";
+}
+function xpNeeded(level){ return 5 + (level-1)*4 + (level-1)*(level-1); }
+
+function rollRarity(rnd, luck){
+  luck = Math.min(0.9, Math.max(0, luck || 0));
+  let roll = rnd() * 100 * (1 - luck);
+  for (let i = RARITIES.length - 1; i >= 0; i--) {
+    if (roll < RARITIES[i].weight) return RARITIES[i];
+    roll -= RARITIES[i].weight;
+  }
+  return RARITIES[0];
+}
+function rollItem(rnd, luck){
+  const rarity = rollRarity(rnd, luck);
+  const stat = STATS[Math.floor(rnd()*STATS.length)];
+  const bonus = stat.base * rarity.mult;
+  let name;
+  if (rarity.id === "oranje") name = LEGENDARY[Math.floor(rnd()*LEGENDARY.length)];
+  else name = LOOT_PREFIX[Math.floor(rnd()*LOOT_PREFIX.length)] + " " +
+              LOOT_SUFFIX[Math.floor(rnd()*LOOT_SUFFIX.length)];
+  return { name, rarity, stat, bonus };
+}
+function itemSummary(item){
+  const v = Math.round(item.bonus*100)/100;
+  const txt = Number.isInteger(v) ? String(v) : v.toFixed(2);
+  return item.name + "  (+" + txt + " " + item.stat.name + ")";
+}
+function applyCaps(s){
+  s.fireRate = Math.min(s.fireRate, 8);
+  s.moveSpeed = Math.min(s.moveSpeed, 382);
+  s.magnet = Math.min(s.magnet, 360);
+  s.projectiles = Math.min(s.projectiles, 6);
+}
+function applyItem(item, s){
+  if (item.stat.id === "schade") s.damage += item.bonus;
+  else if (item.stat.id === "vuursnelheid") s.fireRate += item.bonus;
+  else if (item.stat.id === "snelheid") s.moveSpeed += item.bonus;
+  else if (item.stat.id === "maxHP"){ s.maxHP += item.bonus; s.hp = Math.min(s.maxHP, s.hp + item.bonus); }
+  else if (item.stat.id === "magneet") s.magnet += item.bonus;
+  applyCaps(s);
+}
+function applyUpgrade(u, s){
+  if (u.id === "schade") s.damage *= 1.25;
+  else if (u.id === "vuursnelheid") s.fireRate *= 1.20;
+  else if (u.id === "snelheid") s.moveSpeed *= 1.12;
+  else if (u.id === "maxHP"){ s.maxHP += 25; s.hp = Math.min(s.maxHP, s.hp + 25); }
+  else if (u.id === "magneet") s.magnet += 68;
+  else if (u.id === "extra") s.projectiles = Math.min(6, s.projectiles + 1);
+  applyCaps(s);
+}
+function rollChoices(rnd, currentWeaponId, outfit, grenade){
+  const pool = UPGRADES.slice(); const out = [];
+  for (let i = 0; i < 3; i++) out.push(pool.splice(Math.floor(rnd()*pool.length),1)[0]);
+  // 28% kans: één keuze wordt een wapen van één tier hoger dan je huidige
+  // (max oranje). 20% kans: kleding één tier beter. 25% kans: een
+  // granaat-upgrade (als er nog een onder max zit). Zo is er altijd een
+  // pad naar betere wapens, kleding én granaten.
+  const roll = rnd();
+  if (currentWeaponId && roll < 0.28){
+    const cur = weaponById(currentWeaponId);
+    const tier = Math.min(5, cur.tier + 1);
+    const candidates = weaponsForTier(tier).filter(w=>w.id!==cur.id);
+    if (candidates.length){
+      const weapon = candidates[Math.floor(rnd()*candidates.length)];
+      out[Math.floor(rnd()*3)] = { id:"wapen", weapon };
+    }
+  } else if (roll < 0.48){
+    const slot = CLOTHING_SLOTS[Math.floor(rnd()*CLOTHING_SLOTS.length)];
+    const curTier = outfit && outfit[slot] ? outfit[slot].tier : -1;
+    const tier = Math.min(5, Math.max(2, curTier + 1));
+    out[Math.floor(rnd()*3)] = { id:"kleding", clothing: makeClothing(slot, tier) };
+  } else if (roll < 0.73 && grenade){
+    const avail = availableGrenadeUpgrades(grenade);
+    if (avail.length)
+      out[Math.floor(rnd()*3)] = { id:"granaat",
+        grenade: avail[Math.floor(rnd()*avail.length)] };
+  }
+  return out;
+}
+function classDPS(cls){
+  const c = CLASSES[cls];
+  const group = c.damage * c.falloff.reduce((a,b)=>a+b,0) * c.fireRate;
+  return { single: c.damage * c.fireRate, group };
+}
+
+
+// ---------- Gamepad / Steam Controller (v2.0) ----------
+// Pure mapping, testbaar in Node met nep-gamepad-objecten.
+// Standaard-mapping (Steam Controller in Game Mode meldt zich zo, als
+// Xbox-achtige pad): 0=A 1=B 2=X 3=Y 4=LB 5=RB 8=Select/View
+// 9=Start/Menu 12-15=D-pad omhoog/omlaag/links/rechts.
+// Assen 0/1 = linker stick. Bij een niet-standaard mapping vallen we
+// terug op dezelfde indices (dat dekt de meeste pads in de praktijk).
+const GAMEPAD_DEADZONE = 0.18;
+const GAMEPAD_BUTTONS = { a:0, b:1, x:2, y:3, lb:4, rb:5, lt:6, rt:7, select:8, start:9,
+                          dpadUp:12, dpadDown:13, dpadLeft:14, dpadRight:15 };
+function padButton(pad, idx){
+  const b = pad && pad.buttons && pad.buttons[idx];
+  if (!b) return false;
+  return typeof b === "object" ? !!b.pressed || (b.value||0) > 0.5 : !!b;
+}
+// Bewegingsvector uit linker stick (analoog, met deadzone + herschaling
+// zodat net buiten de deadzone = langzaam) en/of D-pad (digitaal).
+// Geeft {x,y,magnitude} met magnitude 0..1 (snelheidsfactor).
+function gamepadMove(pad){
+  if (!pad) return { x:0, y:0, magnitude:0 };
+  let x = (pad.axes && pad.axes[0]) || 0;
+  let y = (pad.axes && pad.axes[1]) || 0;
+  const raw = Math.hypot(x, y);
+  if (raw < GAMEPAD_DEADZONE){ x = 0; y = 0; }
+  else {
+    const scaled = Math.min(1, (raw - GAMEPAD_DEADZONE) / (1 - GAMEPAD_DEADZONE));
+    x = x/raw*scaled; y = y/raw*scaled;
+  }
+  let dx = 0, dy = 0;
+  if (padButton(pad, GAMEPAD_BUTTONS.dpadLeft)) dx -= 1;
+  if (padButton(pad, GAMEPAD_BUTTONS.dpadRight)) dx += 1;
+  if (padButton(pad, GAMEPAD_BUTTONS.dpadUp)) dy -= 1;
+  if (padButton(pad, GAMEPAD_BUTTONS.dpadDown)) dy += 1;
+  if (dx || dy){
+    const len = Math.hypot(dx, dy);
+    x = dx/len; y = dy/len; // D-pad wint van de stick, volle snelheid
+  }
+  const magnitude = Math.min(1, Math.hypot(x, y));
+  if (magnitude > 0){ const l = Math.hypot(x,y); x = x/l*magnitude; y = y/l*magnitude; }
+  return { x, y, magnitude };
+}
+// Semantische acties die NET ingedrukt zijn (edge-detectie t.o.v. vorige
+// frame). prev = array van booleans per knopindex uit de vorige poll.
+// Mapping: A=bevestigen/starten, X/Y/B = keuze 1/2/3 (klasse of upgrade;
+// LB/RB werken ook als keuze 1/3), Start/Menu=pauze, Select/View=
+// herstart, B=terug (in pauze/game-over; in menu's is B keuze 3),
+// Y=herstart op game-over (keuze 2 wordt daar als herstart gelezen).
+function gamepadActions(pad, prev){
+  const actions = [];
+  if (!pad) return actions;
+  const pressed = (idx)=> padButton(pad, idx) && !(prev && prev[idx]);
+  const B = GAMEPAD_BUTTONS;
+  if (pressed(B.a)) actions.push("confirm");
+  if (pressed(B.x) || pressed(B.lb)) actions.push("choice1");
+  if (pressed(B.y)) actions.push("choice2");
+  if (pressed(B.b) || pressed(B.rb)) actions.push("choice3");
+  if (pressed(B.b)) actions.push("back");
+  if (pressed(B.rb) || pressed(B.rt)) actions.push("grenade");
+  if (pressed(B.start)) actions.push("pause");
+  if (pressed(B.select)) actions.push("restart");
+  return actions;
+}
+function gamepadButtonStates(pad){
+  const out = [];
+  const n = pad && pad.buttons ? pad.buttons.length : 0;
+  for (let i=0;i<n;i++) out.push(padButton(pad, i));
+  return out;
+}
+// ---------- Keuzescherm-navigatie (v2.2, console-RPG-stijl) ----------
+// Pure logica: selectie wrapt rond (links vanaf de eerste kaart komt
+// uit bij de laatste), D-pad/stick geven een richting, en vasthouden
+// herhaalt na een eerste vertraging op een nette snelheid.
+const NAV_INITIAL_DELAY_MS = 350;
+const NAV_REPEAT_MS = 140;
+const NAV_STICK_THRESHOLD = 0.55;
+function moveSelection(index, dir, count){
+  if (!count || count < 1) return 0;
+  return ((index + dir) % count + count) % count;
+}
+function gamepadNavDirection(pad){
+  if (!pad) return 0;
+  const left = padButton(pad, GAMEPAD_BUTTONS.dpadLeft);
+  const right = padButton(pad, GAMEPAD_BUTTONS.dpadRight);
+  if (left && !right) return -1;
+  if (right && !left) return 1;
+  if (left && right) return 0;
+  const ax = (pad.axes && pad.axes[0]) || 0;
+  if (ax <= -NAV_STICK_THRESHOLD) return -1;
+  if (ax >= NAV_STICK_THRESHOLD) return 1;
+  return 0;
+}
+// nav = {dir, nextAt}; geeft {fire, nav} terug. Eerste druk vuurt
+// direct, daarna pas weer na NAV_INITIAL_DELAY_MS en vervolgens elke
+// NAV_REPEAT_MS zolang dezelfde richting vastgehouden wordt.
+function selectionNavStep(nav, dir, now){
+  if (!dir) return { fire:false, nav:{ dir:0, nextAt:0 } };
+  if (!nav || nav.dir !== dir)
+    return { fire:true, nav:{ dir, nextAt:now + NAV_INITIAL_DELAY_MS } };
+  if (now >= nav.nextAt)
+    return { fire:true, nav:{ dir, nextAt:now + NAV_REPEAT_MS } };
+  return { fire:false, nav };
+}
+// Prompt-modus: controller zodra er gamepad-input was, toetsenbord
+// zodra er een toets wordt gebruikt. Muis/trackpad verandert niets,
+// zodat controller-prompts blijven staan bij trackpad-gebruik.
+function nextInputMode(current, source){
+  if (source === "gamepad") return "controller";
+  if (source === "keyboard") return "keyboard";
+  return current;
+}
+
+// ---------- Shiny-monsters (v2.5) ----------
+// Zeldzame kleurvariant (1 op 64, geen elite): zelfde stats, maar
+// 3x XP en 5x goud als leuke verrassing. Puur visueel + bonus.
+const SHINY_CHANCE = 1/64;
+function rollShiny(rng, kind){
+  if (kind === "elite") return false;
+  return rng() < SHINY_CHANCE;
+}
+function shinyBonus(kind){
+  const base = ENEMIES[kind];
+  return { xp: base.xp*3, gold: base.gold*5 };
+}
+
+// ---------- Open wereld + dungeons (v3.0) ----------
+// Gigantische wereld van 8400x8400 logische eenheden (uren rondlopen:
+// van rand tot rand is ~35s sprinten per zone, de hele kaart verkennen
+// met gevechten duurt een run lang). ARENA_W/H is nu de camera-view
+// (1280x720, render 1920x1080). Zones liggen in een 3x3-raster van
+// 2800x2800; het midden is de veilige startweide.
+const WORLD_W = 8400, WORLD_H = 8400, ZONE_SIZE = 2800;
+const WORLD_START = { x: WORLD_W/2, y: WORLD_H/2 };
+const ZONES = [
+  { id:"sneeuw",    name:"Sneeuwvlakte",    icon:"❄️", ground:["#e8f4fc","#d7ecfa"], accent:"#7dd3fc", decor:"den",     danger:1.35 },
+  { id:"dennenbos", name:"Dennenbos",       icon:"🌲", ground:["#4c8a4f","#427a45"], accent:"#2f7d32", decor:"den",     danger:1.15 },
+  { id:"vulkaan",   name:"Vulkaanvlakte",   icon:"🌋", ground:["#5b4a44","#4e3f3a"], accent:"#ff7b1c", decor:"lava",    danger:1.5 },
+  { id:"bloemen",   name:"Bloemenweide",    icon:"🌸", ground:["#79c25f","#6db354"], accent:"#f472b6", decor:"bloem",   danger:1.05 },
+  { id:"grasveld",  name:"Grasveld-route",  icon:"🌳", ground:["#6fc253","#62b54a"], accent:"#facc15", decor:"boom",    danger:1.0 },
+  { id:"woestijn",  name:"Zandwoestijn",    icon:"🏜️", ground:["#ecd28f","#e2c47c"], accent:"#d97706", decor:"cactus",  danger:1.3 },
+  { id:"strand",    name:"Strandmeer",      icon:"🏖️", ground:["#f2e2a4","#e9d68f"], accent:"#38bdf8", decor:"palm",    danger:1.2 },
+  { id:"ruines",    name:"Oude Ruïnes",     icon:"🏛️", ground:["#9aa58e","#8b9780"], accent:"#a78bfa", decor:"zuil",    danger:1.4 },
+  { id:"schaduw",   name:"Schaduwbos",      icon:"🌑", ground:["#3d5a4c","#344f42"], accent:"#c084fc", decor:"schaduw", danger:1.45 },
+];
+function zoneAt(x, y){
+  const cx = Math.max(0, Math.min(2, Math.floor(x / ZONE_SIZE)));
+  const cy = Math.max(0, Math.min(2, Math.floor(y / ZONE_SIZE)));
+  return ZONES[cy*3 + cx];
+}
+function distFromStart(x, y){ return Math.hypot(x - WORLD_START.x, y - WORLD_START.y); }
+// Verder van de start = gevaarlijker (HP/schade), maar betere loot.
+function distanceDifficulty(dist){
+  return 1 + Math.min(0.9, Math.max(0, dist - 900) / 3600);
+}
+function lootLuckForDistance(dist){
+  return Math.min(0.35, Math.max(0, dist - 900) / 9000);
+}
+// Camera volgt de speler, geklemd aan de wereldrand (of dungeonrand).
+function clampCamera(px, py, boundsW, boundsH){
+  const bw = boundsW || WORLD_W, bh = boundsH || WORLD_H;
+  return {
+    x: Math.max(0, Math.min(Math.max(0, bw - ARENA_W), px - ARENA_W/2)),
+    y: Math.max(0, Math.min(Math.max(0, bh - ARENA_H), py - ARENA_H/2)),
+  };
+}
+function isOnScreen(x, y, cam, margin){
+  const m = margin || 0;
+  return x >= cam.x - m && x <= cam.x + ARENA_W + m &&
+         y >= cam.y - m && y <= cam.y + ARENA_H + m;
+}
+// Spawnpunt rond de speler, altijd buiten beeld (ring 780-980px),
+// geklemd in de wereld; aan de wereldrand schuift het punt langs de
+// ring tot het weer buiten beeld ligt.
+function spawnPointAround(px, py, rnd){
+  for (let i = 0; i < 24; i++){
+    const a = rnd() * Math.PI * 2;
+    const r = 780 + rnd() * 200;
+    const x = Math.max(40, Math.min(WORLD_W - 40, px + Math.cos(a)*r));
+    const y = Math.max(40, Math.min(WORLD_H - 40, py + Math.sin(a)*r));
+    const cam = clampCamera(px, py);
+    if (!isOnScreen(x, y, cam, 30)) return { x, y };
+  }
+  // Randgeval: kies het verste punt buiten beeld uit vaste kandidaten.
+  const cam = clampCamera(px, py);
+  const cands = [[60,60],[WORLD_W-60,60],[60,WORLD_H-60],[WORLD_W-60,WORLD_H-60],
+                 [px,60],[px,WORLD_H-60],[60,py],[WORLD_W-60,py]];
+  let best = null, bd = -1;
+  for (const [cx,cy] of cands){
+    if (isOnScreen(cx, cy, cam, 30)) continue;
+    const d = Math.hypot(cx-px, cy-py);
+    if (d > bd){ bd = d; best = { x:cx, y:cy }; }
+  }
+  return best || { x:60, y:60 };
+}
+// Deterministische chunk-decoratie: zelfde chunk = zelfde decoratie,
+// zonder iets van de hele wereld in het geheugen te houden.
+const CHUNK_SIZE = 280;
+function chunkSeed(cx, cy){ return (cx * 73856093) ^ (cy * 19349663) ^ 20261222; }
+function chunkRng(cx, cy){
+  let seed = chunkSeed(cx, cy) | 0;
+  return function(){ seed |= 0; seed = seed + 0x6D2B79F5 | 0;
+    let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+}
+function chunkDecor(cx, cy){
+  const rnd = chunkRng(cx, cy);
+  const zone = zoneAt(cx*CHUNK_SIZE + CHUNK_SIZE/2, cy*CHUNK_SIZE + CHUNK_SIZE/2);
+  const items = [];
+  const n = 3 + Math.floor(rnd() * 4);
+  for (let i = 0; i < n; i++){
+    items.push({ x: cx*CHUNK_SIZE + 24 + rnd()*(CHUNK_SIZE-48),
+                 y: cy*CHUNK_SIZE + 24 + rnd()*(CHUNK_SIZE-48),
+                 kind: zone.decor, s: 0.8 + rnd()*0.55, v: rnd() });
+  }
+  return items;
+}
+// Zone-varianten van monsters: eigen naam + accentkleur (sprite blijft
+// het eigen ontwerp, de ring/naam maakt de variant herkenbaar).
+const ZONE_VARIANTS = {
+  sneeuw:   { slijm:["IJs-Plonsie","#bae6fd"], skelet:["Sneeuw-Boebot","#e0f2fe"], ork:["Yeti-Knorrex","#f8fafc"] },
+  vulkaan:  { slijm:["Lava-Plonsie","#ff7b1c"], skelet:["As-Boebot","#fca5a5"], ork:["Vuur-Knorrex","#ef4444"] },
+  woestijn: { slijm:["Zand-Plonsie","#fde68a"], skelet:["Mummie-Boebot","#f5e6c4"], ork:["Duin-Knorrex","#d97706"] },
+  strand:   { slijm:["Zee-Plonsie","#22d3ee"], skelet:["Koraal-Boebot","#fda4af"], ork:["Krab-Knorrex","#fb7185"] },
+  schaduw:  { slijm:["Schaduw-Plonsie","#818cf8"], skelet:["Nacht-Boebot","#c084fc"], ork:["Duister-Knorrex","#a855f7"] },
+  ruines:   { slijm:["Mos-Plonsie","#86efac"], skelet:["Ruïne-Boebot","#d6d3d1"], ork:["Steen-Knorrex","#a8a29e"] },
+};
+function zoneVariant(zoneId, kind){
+  const z = ZONE_VARIANTS[zoneId];
+  if (!z || !z[kind]) return null;
+  return { name: z[kind][0], color: z[kind][1] };
+}
+// Dungeons: ingangen verspreid over de zones, elk met golven + mini-baas
+// en een gegarandeerde schat. Beloning eenmalig per run (daarna staat
+// de ingang op "voltooid"), zodat farmen de economie niet breekt.
+const DUNGEON_W = 1600, DUNGEON_H = 1000;
+const DUNGEONS = [
+  { id:"plonsiegrot", name:"Grot van Plonsie", icon:"💧", zone:"bloemen",
+    x:1400, y:4200, theme:"#38bdf8", boss:"Reuzen-Plonsie", waves:3, gold:150 },
+  { id:"denenhol", name:"Denenhol", icon:"🌲", zone:"dennenbos",
+    x:4200, y:1400, theme:"#43a047", boss:"Oer-Knorrex", waves:3, gold:180 },
+  { id:"ijsruine", name:"IJsruïne", icon:"❄️", zone:"sneeuw",
+    x:1400, y:1400, theme:"#7dd3fc", boss:"Vorst-Boebot", waves:4, gold:240 },
+  { id:"zandgraf", name:"Zandgraf", icon:"🏜️", zone:"woestijn",
+    x:7000, y:4200, theme:"#d97706", boss:"Farao-Boebot", waves:4, gold:260 },
+  { id:"vuurtempel", name:"Vuurtempel", icon:"🌋", zone:"vulkaan",
+    x:7000, y:1400, theme:"#ff7b1c", boss:"Magma-Knorrex", waves:5, gold:340 },
+  { id:"schaduwkasteel", name:"Schaduwkasteel", icon:"🏰", zone:"schaduw",
+    x:7000, y:7000, theme:"#c084fc", boss:"Schaduw-Glorimax", waves:5, gold:400 },
+];
+function dungeonById(id){ return DUNGEONS.find(d => d.id === id) || null; }
+function dungeonWaveSize(def, wave){ return 5 + wave*3 + def.waves; }
+function dungeonReward(def){
+  // Gegarandeerd blauw+ (luck 0.55) plus vaste goudbonus.
+  return { gold: def.gold, luck: 0.55 };
+}
+// Landmarks: verre schatkisten (eenmalig per run) + genezingsbron.
+const LANDMARKS = [
+  { id:"kist-strand", kind:"kist", name:"Strandschat", x:900, y:7500 },
+  { id:"kist-ruine", kind:"kist", name:"Ruïneschat", x:4200, y:7600 },
+  { id:"kist-vulkaan", kind:"kist", name:"Vulkaanschat", x:7600, y:700 },
+  { id:"bron", kind:"bron", name:"Genezingsbron", x:4200, y:3300 },
+];
+function minimapProject(x, y, rect){
+  return { x: rect.x + (x / WORLD_W) * rect.w,
+           y: rect.y + (y / WORLD_H) * rect.h };
+}
+
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = { CLASSES, CLASS_ORDER, ENEMIES, RARITIES, STATS, UPGRADES,
+    WEAPONS, weaponById, weaponsForTier, weaponDPS, weaponScore, rollWeapon,
+    effectiveWeapon, upgradeTitle,
+    CLOTHING, CLOTHING_SLOTS, clothingBonus, makeClothing, rollClothing,
+    clothingSummary, outfitBonus,
+    spawnInterval, spawnBatch, hpMultiplier, speedMultiplier, rollEnemyKind,
+    xpNeeded, rollRarity, rollItem, itemSummary, applyItem, applyUpgrade,
+    rollChoices, classDPS, MAX_CONTACT_DPS,
+    ARENA_W, ARENA_H, RENDER_W, RENDER_H, fitRect,
+    GRENADE_BASE, GRENADE_AUTO_MIN, GRENADE_UPGRADES, newGrenadeState,
+    grenadeStats, grenadeUpgradeById, availableGrenadeUpgrades,
+    applyGrenadeUpgrade, grenadeLevel, findGrenadeTarget,
+    grenadeAutoReady, grenadeGroupDPS,
+    GAMEPAD_DEADZONE, GAMEPAD_BUTTONS, gamepadMove, gamepadActions,
+    gamepadButtonStates,
+    NAV_INITIAL_DELAY_MS, NAV_REPEAT_MS, NAV_STICK_THRESHOLD,
+    moveSelection, gamepadNavDirection, selectionNavStep, nextInputMode,
+    SHINY_CHANCE, rollShiny, shinyBonus,
+    WORLD_W, WORLD_H, ZONE_SIZE, WORLD_START, ZONES, zoneAt,
+    distFromStart, distanceDifficulty, lootLuckForDistance,
+    clampCamera, isOnScreen, spawnPointAround,
+    CHUNK_SIZE, chunkSeed, chunkRng, chunkDecor, zoneVariant,
+    DUNGEON_W, DUNGEON_H, DUNGEONS, dungeonById, dungeonWaveSize,
+    dungeonReward, LANDMARKS, minimapProject };
+}
+</script>
+<script>
+"use strict";
+/* ---------- Spel (canvas) ---------- */
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+// Interne resolutie 1.5x de logische arena 1280x720 = exact 1920x1080:
+// schermvullend en scherp op een 1080p-monitor. Op Steam Deck
+// (1280x800) schaalt het beeld naar 1280x720, met de lucht/gras-
+// achtergrond als nette vulling boven/onder.
+const RENDER_SCALE = RENDER_W / ARENA_W; // 1.5
+ctx.imageSmoothingEnabled = false;
+function makeCanvas(w, h){
+  const c = document.createElement("canvas");
+  c.width = w; c.height = h;
+  return c;
+}
+
+function fitCanvas(){
+  const r = fitRect(window.innerWidth, window.innerHeight);
+  canvas.style.width = r.w + "px";
+  canvas.style.height = r.h + "px";
+}
+window.addEventListener("resize", fitCanvas); fitCanvas();
+
+// Pixel-figuurtjes: rijen strings, letter = kleur uit palet.
+// Eigen ontwerpen (v2.5 uiterlijk-upgrade): grotere, gedetailleerdere
+// monster-trainers (16x20) en zakmonsters met expressieve ogen,
+// type-details en shiny-kleurvarianten. Geen bestaande figuren,
+// namen of logo's gekopieerd. eyeRows = rijen met ogen (voor
+// knipperen), blink = kleur waarmee ogen dichtgaan, legRows =
+// onderste rijen die bij het lopen wisselen.
+const TRAINER_ROWS = [
+  ".....CCCCCC.....",
+  "....CCCCCCCC....",
+  "...CCCCCCCCCC...",
+  "...KKKKKKKKKK...",
+  "..HHSSSSSSSSH...",
+  "..HSSEWSSWESSH..",
+  "..HSSSSSSSSSH...",
+  "...SPSSMMSSPS...",
+  "....SSSSSSSS....",
+  ".BBBJJTTjTJJJ...",
+  ".BbBJJTTjTJJJS..",
+  ".BBBJJTTjTJJJ...",
+  "..BBJJJJjJJJ....",
+  "....ppppppGG....",
+  "....NNNNNNNN....",
+  "....NNN..NNN....",
+  "....NNN..NNN....",
+  "...NNN....NNN...",
+  "...OOO....OOO...",
+  "..OOOO....OOOO.."];
+const SPRITES = {
+  // Trainers: pet met band, haar, gezicht met wangen en glimlach, jas
+  // met rits en riem, rugzak met vak, broek en schoenen. Kleding-slots
+  // tekenen hier nog overheen (drawClothingOver).
+  ridder: { eyeRows:[5,5], blink:"S", legRows:6,
+    pal:{C:"#ef4444",c:"#b91c1c",K:"#f8fafc",H:"#5b3a1e",S:"#f2c894",s:"#d99e63",E:"#1f2937",W:"#ffffff",P:"#f9a8d4",M:"#9a3412",J:"#dc2626",j:"#991b1b",T:"#f8fafc",B:"#2563eb",b:"#1e40af",p:"#1e293b",N:"#334155",O:"#7c2d12",G:"#facc15"},
+    rows:TRAINER_ROWS },
+  tovenaar: { eyeRows:[5,5], blink:"S", legRows:6,
+    pal:{C:"#7c3aed",c:"#5b21b6",K:"#facc15",H:"#2e1065",S:"#f2c894",s:"#d99e63",E:"#1f2937",W:"#ffffff",P:"#f9a8d4",M:"#9a3412",J:"#6d28d9",j:"#4c1d95",T:"#ede9fe",B:"#db2777",b:"#9d174d",p:"#1e1b4b",N:"#312e81",O:"#4c1d95",G:"#facc15"},
+    rows:TRAINER_ROWS },
+  jager: { eyeRows:[5,5], blink:"S", legRows:6,
+    pal:{C:"#16a34a",c:"#15803d",K:"#fef08a",H:"#713f12",S:"#f2c894",s:"#d99e63",E:"#1f2937",W:"#ffffff",P:"#f9a8d4",M:"#9a3412",J:"#15803d",j:"#14532d",T:"#fef9c3",B:"#ea580c",b:"#9a3412",p:"#1a2e05",N:"#365314",O:"#713f12",G:"#facc15"},
+    rows:TRAINER_ROWS },
+  // Plonsie: glanzend blauw druppel-monster, lichtval linksboven,
+  // bubbels in het lijf, grote ogen en roze wangen.
+  slijm: { eyeRows:[7,8], blink:"B", legRows:2,
+    pal:{B:"#38bdf8",L:"#bae6fd",D:"#0284c7",d:"#075985",W:"#ffffff",E:"#0c2d48",P:"#f9a8d4",M:"#075985",U:"#e0f2fe"},
+    rows:[".......BB.......",
+          "......BLBB......",
+          ".....BLBBBB.....",
+          "....BLBBBBBB....",
+          "...BLBBBBBBBB...",
+          "..BLBBBBBBBBBB..",
+          "..BBBBBBBBBBBB..",
+          ".BBBEWBBBWEBBB..",
+          ".BBBEWBBBWEBBB..",
+          "BBPBBBMMBBBPBBB.",
+          "BBBBBBBBBBBBBBB.",
+          ".BBBBUBBBBBUBB..",
+          "..DDBBBBBBBBDD..",
+          "...dddddddddd..."] },
+  // Boebot: paars spookje met gloeiende antenne-bol, oortjes,
+  // armpjes en golvende spookstaart.
+  skelet: { eyeRows:[6,7], blink:"P", legRows:3,
+    pal:{P:"#a78bfa",L:"#ddd6fe",D:"#7c3aed",d:"#5b21b6",W:"#ffffff",E:"#2e1065",Y:"#facc15",M:"#4c1d95",K:"#fde68a"},
+    rows:[".......YY.......",
+          "......YKKY......",
+          ".......YY.......",
+          "..PP...PP...PP..",
+          ".PLPPPPPPPPPP...",
+          ".PLPPPPPPPPPPP..",
+          "PLPPEWPPPWEPP...",
+          "PLPPEWPPPWEPP...",
+          "PPPPPPPPPPPPPP..",
+          "PPPPPPMMPPPPPP..",
+          ".PPPPPPPPPPPP...",
+          "PPPPPPPPPPPPPP..",
+          "..PP.PP..PP.P...",
+          "..D..DD..DD..D..",
+          ".....d....d....."] },
+  // Knorrex: stoer oranje beest met hoorns, snuit, slagtandjes,
+  // crèmekleurige buik en stevige pootjes.
+  ork: { eyeRows:[4,5], blink:"O", legRows:2,
+    pal:{O:"#fb923c",L:"#fdba74",D:"#c2410c",H:"#fef3c7",h:"#d6c48f",W:"#ffffff",E:"#431407",V:"#ffedd5",T:"#ffffff",A:"#9a3412",N:"#7c2d12"},
+    rows:["HH............HH",
+          "HHH..........HHH",
+          ".HHHOOOOOOOOHHH.",
+          "..OLOOOOOOOOOO..",
+          ".OLOEWOOOWEOO...",
+          ".OLOEWOOOWEOO...",
+          "OOOOOOONNOOOOOO.",
+          "OOOOOOTTTTOOOOO.",
+          "AAOOTVVVVVTOOAA.",
+          "AAOOVVVVVVVVOAA.",
+          ".AAOVVVVVVVVOA..",
+          "..DOVVVVVVVOD...",
+          "..DDD....DDD....",
+          ".DDDD....DDDD..."] },
+  // Glorimax: majestueus goud/paars legendarisch monster met
+  // klappende vleugels, pulserend kristal en crèmekleurige buik.
+  elite: { eyeRows:[6,7], blink:"G", legRows:2, wingRows:4,
+    pal:{G:"#facc15",L:"#fde68a",D:"#a16207",P:"#8b5cf6",p:"#6d28d9",W:"#ffffff",E:"#3b0764",V:"#fef9c3",C:"#22d3ee",c:"#0e7490",T:"#ffffff",R:"#f472b6"},
+    rows:["PP......CC......PP",
+          "PPP....CCCC....PPP",
+          "PPPP...CCCC...PPPP",
+          ".PPPP..GGGG..PPPP.",
+          "..PPPGLGGGGGLPPP..",
+          "...PGLGGGGGGLGP...",
+          "....GGEWGGWEGG....",
+          "....GGEWGGWEGG....",
+          "...GGGGGRRGGGGG...",
+          "..GGGGGTTTTGGGGG..",
+          ".PGGGVVVVVVVVGGGP.",
+          "PPGGGVVVVVVVVGGGPP",
+          "PP.GGVVVVVVVVGG.PP",
+          ".p..GGVVVVVVGG..p.",
+          ".....DD....DD.....",
+          "....DDD....DDD...."] },
+};
+// Shiny-kleurvarianten (v2.5): alleen palet-overrides, zelfde vorm.
+const SHINY_PALS = {
+  slijm:  { B:"#f472b6", L:"#fbcfe8", D:"#db2777", d:"#9d174d", P:"#fde047", M:"#831843", U:"#fdf2f8" },
+  skelet: { P:"#34d399", L:"#a7f3d0", D:"#059669", d:"#065f46", Y:"#f472b6", K:"#fbcfe8", M:"#064e3b" },
+  ork:    { O:"#38bdf8", L:"#bae6fd", D:"#0369a1", A:"#075985", V:"#e0f2fe", N:"#0c4a6e" },
+};
+// Sprites worden eenmalig voorgerenderd op 8x resolutie met
+// highlight/schaduw per pixel, donkere outline waar een pixel aan
+// leegte grenst, en 6 animatieframes (lichaam veert, benen/staart
+// wisselen, Glorimax' vleugels klappen). Varianten: flash (wit
+// silhouet), blink (ogen dicht) en shiny (ander palet). Daarna is
+// tekenen een snelle drawImage, ook met honderden monsters.
+function shade(hex, f){
+  const n = parseInt(hex.slice(1), 16);
+  const r = Math.min(255, Math.max(0, Math.round(((n>>16)&255)*f)));
+  const g = Math.min(255, Math.max(0, Math.round(((n>>8)&255)*f)));
+  const b = Math.min(255, Math.max(0, Math.round((n&255)*f)));
+  return "rgb("+r+","+g+","+b+")";
+}
+const SPRITE_CELL = 8, SPRITE_PAD = 10, SPRITE_FRAMES = 6;
+const spriteCache = {};
+function spriteFrames(name, opts){
+  opts = opts || {};
+  const key = name + (opts.flash?":f":"") + (opts.blink?":b":"") + (opts.shiny?":s":"");
+  if (spriteCache[key]) return spriteCache[key];
+  const spr = SPRITES[name], rows = spr.rows;
+  const pal = (opts.shiny && SHINY_PALS[name])
+    ? Object.assign({}, spr.pal, SHINY_PALS[name]) : spr.pal;
+  const h = rows.length, w = rows[0].length, cell = SPRITE_CELL;
+  const bobPat  = [0,-3,-4,-3,0,-4];        // lichaam veert
+  const legPat  = [0,3,2,0,-3,-2];          // benen wisselen
+  const wingPat = [0,-4,-7,-4,0,-7];        // vleugels klappen
+  const frames = [];
+  for (let frame=0; frame<SPRITE_FRAMES; frame++){
+    const c = makeCanvas(w*cell + SPRITE_PAD*2, h*cell + SPRITE_PAD*2);
+    const g = c.getContext("2d");
+    for (let r=0;r<h;r++) for (let col=0;col<w;col++){
+      let ch = rows[r][col];
+      if (ch==="." || !pal[ch]) continue;
+      if (opts.blink && spr.eyeRows && r>=spr.eyeRows[0] && r<=spr.eyeRows[1]
+          && (ch==="E" || ch==="W")) ch = spr.blink;
+      let xoff = 0, yoff = bobPat[frame];
+      if (r >= h - (spr.legRows||2)){
+        xoff = (col < w/2 ? 1 : -1) * legPat[frame];
+        yoff = 0;
+      }
+      if (spr.wingRows && r < spr.wingRows && (ch==="P" || ch==="p"))
+        yoff += wingPat[frame];
+      const x = SPRITE_PAD + col*cell + xoff;
+      const y = SPRITE_PAD + r*cell + yoff;
+      const base = opts.flash ? "#ffffff" : pal[ch];
+      g.fillStyle = base; g.fillRect(x, y, cell, cell);
+      if (!opts.flash){
+        g.fillStyle = shade(base, 1.35); g.fillRect(x, y, cell, 2);
+        g.fillStyle = shade(base, 0.62); g.fillRect(x, y+cell-2, cell, 2);
+        g.fillStyle = shade(base, 1.15); g.fillRect(x, y, 1, cell);
+        g.fillStyle = shade(base, 0.8);  g.fillRect(x+cell-1, y, 1, cell);
+      }
+      g.fillStyle = opts.flash ? "#ffffff" : "rgba(8,10,24,0.85)";
+      const empty = (rr,cc)=> rr<0||cc<0||rr>=h||cc>=w||rows[rr][cc]==="."||!pal[rows[rr][cc]];
+      if (empty(r-1,col)) g.fillRect(x, y, cell, 2);
+      if (empty(r+1,col)) g.fillRect(x, y+cell-2, cell, 2);
+      if (empty(r,col-1)) g.fillRect(x, y, 2, cell);
+      if (empty(r,col+1)) g.fillRect(x+cell-2, y, 2, cell);
+    }
+    frames.push(c);
+  }
+  spriteCache[key] = frames;
+  return frames;
+}
+function drawShadow(x, y, w){
+  ctx.fillStyle = "rgba(0,0,0,0.35)";
+  ctx.beginPath();
+  ctx.ellipse(x, y, w/2, w/6, 0, 0, Math.PI*2);
+  ctx.fill();
+}
+// Tekent een sprite met de voeten als anker (squash & stretch en
+// ademhaling schalen vanaf de grond). opts: {blink, shiny, squash,
+// alpha, tilt}. hop = hoogte boven de grond (schaduw blijft liggen).
+function drawSprite(name, x, y, size, flip, flash, animTime, moving, hop, opts){
+  const spr = SPRITES[name]; if (!spr) return;
+  opts = opts || {};
+  const h = spr.rows.length, w = spr.rows[0].length;
+  const frames = spriteFrames(name, { flash:!!flash, blink:!!opts.blink,
+                                      shiny:!!opts.shiny });
+  const frame = moving ? Math.floor((animTime||0)*10) % SPRITE_FRAMES : 0;
+  const dh = size*h/w;
+  drawShadow(x, y + dh/2 - 3, size*(hop ? 0.58 : 0.8));
+  let sx = 1, sy = 1;
+  if (opts.squash){ sx += opts.squash; sy -= opts.squash; }
+  if (!moving && !opts.squash){ // idle-ademhaling
+    const br = Math.sin(performance.now()/420 + x*0.013) * 0.022;
+    sy += br; sx -= br*0.6;
+  }
+  const padScale = SPRITE_PAD/(w*SPRITE_CELL)*size;
+  ctx.save();
+  if (opts.alpha !== undefined) ctx.globalAlpha = opts.alpha;
+  ctx.translate(x, y + dh/2 - (hop || 0));
+  if (opts.tilt) ctx.rotate(opts.tilt);
+  ctx.scale((flip ? -1 : 1)*sx, sy);
+  ctx.drawImage(frames[frame], -size/2 - padScale, -dh - padScale,
+                size + padScale*2, dh + padScale*2);
+  ctx.restore();
+}
+
+// Alle sprite-varianten alvast voorrenderen bij het laden, zodat er
+// tijdens het spelen geen hapering is als een shiny/knipper/flash
+// voor het eerst verschijnt.
+for (const nm of Object.keys(SPRITES)){
+  spriteFrames(nm, {});
+  spriteFrames(nm, { blink:true });
+  spriteFrames(nm, { flash:true });
+  if (SHINY_PALS[nm]) spriteFrames(nm, { shiny:true });
+}
+
+// Wapen-sprites (zijaanzicht, loop naar rechts), getekend in de hand.
+const WEAPON_SPRITES = {
+  pistool:       { pal:{G:"#374151",D:"#1f2937"}, rows:["GGGGG...","GGGGG...","..DD....","..DD...."] },
+  revolver:      { pal:{G:"#9ca3af",D:"#6d4c2f"}, rows:["GGGGGG..","GGGGGG..","...DD...","...DD..."] },
+  shotgun:       { pal:{G:"#4b5563",W:"#8a5a2b"}, rows:["WWGGGGGG","WWGGGGGG","...WW...","...WW..."] },
+  smg:           { pal:{G:"#374151",D:"#111827"}, rows:["GGGGGGG.","GGGGGG..","..DD....","..DD...."] },
+  aanvalsgeweer: { pal:{G:"#3f4a3a",D:"#1f2937",W:"#6d4c2f"}, rows:["WGGGGGGGG","WGGGGGGG.","...DD....","...DD...."] },
+  sniper:        { pal:{G:"#1f2937",S:"#22d3ee",W:"#4b3a2a"}, rows:["..SS.....","WGGGGGGGGG","WGGGGGGG..","...DD....."] },
+  raketwerper:   { pal:{G:"#4d5b2f",R:"#b91c1c",D:"#374151"}, rows:["GGGGGGGGG","GRGGGGGGG","GGGGGGGGG","...DD...."] },
+  minigun:       { pal:{G:"#6b7280",D:"#374151"}, rows:["GGGGGGGG","GGGGGGGG","GGGGGGGG","..DDDD.."] },
+  railgun:       { pal:{G:"#164e63",C:"#22d3ee",D:"#0e7490"}, rows:["GCCCCCCCC","GGGGGGGGG","GCCCCCCCC","...DD...."] },
+  plasma:        { pal:{G:"#581c87",P:"#e879f9",D:"#374151"}, rows:["GGPPPPPP.","GGGGGGGGP","GGPPPPPP.","...DD...."] },
+};
+function drawWeapon(id, x, y, angle){
+  const spr = WEAPON_SPRITES[id]; if (!spr) return;
+  const px = 4.7, w = spr.rows[0].length, h = spr.rows.length;
+  ctx.save(); ctx.translate(x, y); ctx.rotate(angle);
+  if (Math.cos(angle) < 0) ctx.scale(1, -1);
+  for (let r=0;r<h;r++) for (let c=0;c<w;c++){
+    const ch = spr.rows[r][c];
+    if (ch==="." || !spr.pal[ch]) continue;
+    ctx.fillStyle = spr.pal[ch];
+    ctx.fillRect(Math.floor(c*px), Math.floor((r-h/2)*px), Math.ceil(px), Math.ceil(px));
+    ctx.fillStyle = shade(spr.pal[ch], 1.5);
+    ctx.fillRect(Math.floor(c*px), Math.floor((r-h/2)*px), Math.ceil(px), 1.6);
+    ctx.fillStyle = shade(spr.pal[ch], 0.55);
+    ctx.fillRect(Math.floor(c*px), Math.floor((r-h/2)*px)+px-1.6, Math.ceil(px), 1.6);
+  }
+  ctx.restore();
+}
+
+// ---------- Geluid (v2.4: rijke WebAudio-synthese, geen 8-bit bliepjes) ----------
+// Alles gesynthetiseerd, geen audiobestanden. Signaalketen:
+//   geluid -> sfx-bus --+-> master -> compressor/limiter -> uitgang
+//                       +-> convolutie-reverb (gegenereerde impulse) -> master
+// Muziek loopt via een eigen zachte bus naar master. Stemlimiet +
+// throttling per categorie voorkomen oversturing bij SMG/minigun/hordes.
+let audioCtx = null, masterGain = null, sfxBus = null, musicBus = null, reverbIn = null;
+let noiseBuffer = null, activeVoices = 0;
+const MAX_VOICES = 56;
+let muted = false;
+try { muted = localStorage.getItem("foreverloot_muted") === "1"; } catch(e){}
+function makeImpulse(ctx, dur, decay){
+  const rate = ctx.sampleRate, len = Math.floor(rate * dur);
+  const buf = ctx.createBuffer(2, len, rate);
+  for (let ch=0; ch<2; ch++){
+    const d = buf.getChannelData(ch);
+    for (let i=0;i<len;i++) d[i] = (Math.random()*2-1) * Math.pow(1 - i/len, decay);
+  }
+  return buf;
+}
+function ensureAudio(){
+  if (!audioCtx){
+    try {
+      audioCtx = new (window.AudioContext||window.webkitAudioContext)();
+      const comp = audioCtx.createDynamicsCompressor();
+      comp.threshold.value = -14; comp.knee.value = 18; comp.ratio.value = 12;
+      comp.attack.value = 0.002; comp.release.value = 0.18;
+      comp.connect(audioCtx.destination);
+      masterGain = audioCtx.createGain();
+      masterGain.gain.value = muted ? 0 : 0.9;
+      masterGain.connect(comp);
+      sfxBus = audioCtx.createGain(); sfxBus.gain.value = 1.0;
+      sfxBus.connect(masterGain);
+      musicBus = audioCtx.createGain(); musicBus.gain.value = 0.16;
+      musicBus.connect(masterGain);
+      const verb = audioCtx.createConvolver();
+      verb.buffer = makeImpulse(audioCtx, 1.9, 2.6);
+      const verbGain = audioCtx.createGain(); verbGain.gain.value = 0.5;
+      verb.connect(verbGain); verbGain.connect(masterGain);
+      reverbIn = verb;
+      // Eén gedeelde ruis-buffer (2s wit) voor alle ruisgeluiden.
+      const n = audioCtx.sampleRate * 2;
+      noiseBuffer = audioCtx.createBuffer(1, n, audioCtx.sampleRate);
+      const nd = noiseBuffer.getChannelData(0);
+      for (let i=0;i<n;i++) nd[i] = Math.random()*2-1;
+      startMusic();
+    } catch(e){ audioCtx = null; }
+  }
+  if (audioCtx && audioCtx.state === "suspended") audioCtx.resume();
+}
+function setMuted(v){
+  muted = !!v;
+  try { localStorage.setItem("foreverloot_muted", muted ? "1" : "0"); } catch(e){}
+  if (masterGain && audioCtx)
+    masterGain.gain.setTargetAtTime(muted ? 0 : 0.9, audioCtx.currentTime, 0.03);
+}
+// Uitgang voor één geluid: droog naar sfx-bus + natte send naar reverb.
+function voiceOut(wet){
+  const g = audioCtx.createGain();
+  g.connect(sfxBus);
+  if (wet > 0){
+    const send = audioCtx.createGain(); send.gain.value = wet;
+    g.connect(send); send.connect(reverbIn);
+  }
+  return g;
+}
+function claimVoice(){
+  if (!audioCtx || muted || activeVoices >= MAX_VOICES) return false;
+  activeVoices++;
+  return true;
+}
+// Toon met envelope, optionele pitch-drop, filter en detune-lagen.
+function tone(o){
+  if (!claimVoice()) return;
+  const t0 = audioCtx.currentTime + (o.delay || 0);
+  const dur = o.dur || 0.2, vol = o.vol ?? 0.08;
+  const out = voiceOut(o.wet ?? 0.12);
+  const g = audioCtx.createGain();
+  const atk = o.attack ?? 0.004;
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(Math.max(vol, 0.0002), t0 + atk);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  let head = g;
+  if (o.filter){
+    const f = audioCtx.createBiquadFilter();
+    f.type = o.filterType || "lowpass"; f.Q.value = o.q ?? 0.7;
+    f.frequency.setValueAtTime(o.filter, t0);
+    if (o.filter2) f.frequency.exponentialRampToValueAtTime(Math.max(o.filter2, 20), t0 + dur);
+    g.connect(f); head = f;
+  }
+  head.connect(out);
+  const layers = o.layers || [0];
+  let ended = 0;
+  for (const det of layers){
+    const osc = audioCtx.createOscillator();
+    osc.type = o.type || "sine";
+    osc.detune.value = det;
+    osc.frequency.setValueAtTime(o.f, t0);
+    if (o.f2) osc.frequency.exponentialRampToValueAtTime(Math.max(o.f2, 1), t0 + (o.pitchDur || dur));
+    osc.connect(g);
+    osc.onended = ()=>{ if (++ended >= layers.length) activeVoices--; };
+    osc.start(t0); osc.stop(t0 + dur + 0.05);
+  }
+}
+// Gefilterde ruis met envelope en frequentie-sweep (knal, whoosh, sis).
+function noise(o){
+  if (!claimVoice()) return;
+  const t0 = audioCtx.currentTime + (o.delay || 0);
+  const dur = o.dur || 0.2, vol = o.vol ?? 0.1;
+  const src = audioCtx.createBufferSource();
+  src.buffer = noiseBuffer; src.loop = true;
+  src.playbackRate.value = o.rate || 1;
+  const f = audioCtx.createBiquadFilter();
+  f.type = o.filterType || "lowpass"; f.Q.value = o.q ?? 0.6;
+  f.frequency.setValueAtTime(o.f || 1200, t0);
+  if (o.f2) f.frequency.exponentialRampToValueAtTime(Math.max(o.f2, 20), t0 + dur);
+  const g = audioCtx.createGain();
+  const atk = o.attack ?? 0.003;
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(Math.max(vol, 0.0002), t0 + atk);
+  if (o.sustain) g.gain.setValueAtTime(vol, t0 + dur * o.sustain);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  src.connect(f); f.connect(g); g.connect(voiceOut(o.wet ?? 0.1));
+  src.onended = ()=>{ activeVoices--; };
+  src.start(t0, Math.random() * 1.5); src.stop(t0 + dur + 0.05);
+}
+// Zachte bel: grondtoon + boventonen, lange uitklank met reverb.
+function bell(freq, vol, delay, dur){
+  tone({ f:freq, dur:dur||0.7, type:"sine", vol:vol, delay:delay||0, wet:0.45 });
+  tone({ f:freq*2.76, dur:(dur||0.7)*0.55, type:"sine", vol:vol*0.32, delay:delay||0, wet:0.45 });
+  tone({ f:freq*5.4, dur:(dur||0.7)*0.28, type:"sine", vol:vol*0.1, delay:delay||0, wet:0.4 });
+}
+// Warme pad-toon (muziek + akkoorden): gedetunede triangles door lowpass.
+function padTone(freq, t0, dur, vol, bus){
+  if (!audioCtx) return;
+  const g = audioCtx.createGain();
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(vol, t0 + dur*0.3);
+  g.gain.setValueAtTime(vol, t0 + dur*0.7);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  const f = audioCtx.createBiquadFilter();
+  f.type = "lowpass"; f.frequency.value = 1400; f.Q.value = 0.4;
+  g.connect(f); f.connect(bus || musicBus);
+  if (reverbIn){ const s = audioCtx.createGain(); s.gain.value = 0.5; f.connect(s); s.connect(reverbIn); }
+  for (const det of [-6, 0, 6]){
+    const osc = audioCtx.createOscillator();
+    osc.type = "triangle"; osc.frequency.value = freq; osc.detune.value = det;
+    osc.connect(g); osc.start(t0); osc.stop(t0 + dur + 0.1);
+  }
+}
+// ---------- Achtergrondmuziek: zachte warme loop ----------
+// Akkoordenschema Am - F - C - G (pad) + spaarzame pentatonische
+// pluck-melodie, laag volume via musicBus. Lookahead-scheduler.
+const MUSIC_CHORDS = [
+  [220.00, 261.63, 329.63], // Am
+  [174.61, 220.00, 261.63], // F
+  [196.00, 261.63, 329.63], // C (G in bas voelt als overgang)
+  [196.00, 246.94, 293.66], // G
+];
+const MUSIC_MELODY = [440, 523.25, 587.33, 659.25, 783.99, 880];
+let musicTimer = null, musicNextBar = 0, musicBar = 0;
+function scheduleMusic(){
+  if (!audioCtx) return;
+  const BAR = 3.6; // seconden per akkoord, rustig tempo
+  while (musicNextBar < audioCtx.currentTime + 1.2){
+    const t0 = Math.max(musicNextBar, audioCtx.currentTime + 0.05);
+    const chord = MUSIC_CHORDS[musicBar % MUSIC_CHORDS.length];
+    for (const fq of chord) padTone(fq, t0, BAR + 0.4, 0.05);
+    padTone(chord[0] / 2, t0, BAR + 0.4, 0.055); // bas
+    // Melodie: 0-3 zachte plucks per maat, deterministisch-variërend.
+    const seed = musicBar * 2654435761 % 97;
+    const notes = seed % 4;
+    for (let i=0;i<notes;i++){
+      const fq = MUSIC_MELODY[(seed + i*3) % MUSIC_MELODY.length];
+      const nt = t0 + 0.4 + ((seed >> (i+2)) % 6) * 0.45;
+      tone({ f:fq, dur:0.9, type:"triangle", vol:0.028,
+             delay:Math.max(0, nt - audioCtx.currentTime), wet:0.55 });
+    }
+    musicNextBar = t0 + BAR;
+    musicBar++;
+  }
+}
+function startMusic(){
+  if (!audioCtx || musicTimer) return;
+  musicNextBar = audioCtx.currentTime + 0.1;
+  scheduleMusic();
+  musicTimer = setInterval(scheduleMusic, 600);
+}
+// Throttling per categorie (ms tussen twee geluiden van dezelfde soort).
+const lastSfx = {};
+function throttle(key, ms){
+  const now = performance.now();
+  if (lastSfx[key] && now - lastSfx[key] < ms) return false;
+  lastSfx[key] = now;
+  return true;
+}
+const rnd = (a,b)=> a + Math.random()*(b-a);
+const SFX = {
+  shoot(){ this.weapon("pistool"); },
+  weapon(id){
+    if (!throttle("shot", 42)) return; // SMG/minigun niet laten stapelen
+    const v = rnd(0.94, 1.06); // lichte variatie per schot
+    if (id==="pistool"){
+      noise({ dur:0.11, f:3200*v, f2:700, vol:0.20, wet:0.08 });
+      tone({ f:210*v, f2:70, dur:0.09, type:"triangle", vol:0.10 });
+    } else if (id==="revolver"){
+      noise({ dur:0.22, f:2400*v, f2:380, vol:0.30, wet:0.18 });
+      tone({ f:160*v, f2:48, dur:0.20, type:"sine", vol:0.22, wet:0.1 });
+      tone({ f:320*v, f2:110, dur:0.10, type:"triangle", vol:0.07 });
+    } else if (id==="shotgun"){
+      noise({ dur:0.38, f:1700*v, f2:220, vol:0.38, wet:0.22, sustain:0.25 });
+      tone({ f:130*v, f2:38, dur:0.34, type:"sine", vol:0.30, wet:0.12 });
+      noise({ dur:0.14, f:5200, f2:1800, vol:0.08, delay:0.02 }); // hagel-sis
+    } else if (id==="smg"){
+      noise({ dur:0.06, f:3600*v, f2:1100, vol:0.11, wet:0.05 });
+      tone({ f:260*v, f2:110, dur:0.05, type:"triangle", vol:0.05 });
+    } else if (id==="aanvalsgeweer"){
+      noise({ dur:0.10, f:2700*v, f2:600, vol:0.17, wet:0.09 });
+      tone({ f:185*v, f2:62, dur:0.10, type:"triangle", vol:0.11 });
+    } else if (id==="sniper"){
+      noise({ dur:0.16, f:4200*v, f2:900, vol:0.34, wet:0.3 });       // crack
+      noise({ dur:0.85, f:900, f2:160, vol:0.20, delay:0.03, wet:0.65, sustain:0.3 }); // echo-dreun
+      tone({ f:110*v, f2:34, dur:0.55, type:"sine", vol:0.26, wet:0.25 });
+    } else if (id==="raketwerper"){
+      noise({ dur:0.55, filterType:"bandpass", f:500, f2:1900, q:1.1, vol:0.20, attack:0.05, wet:0.15 }); // whoosh
+      tone({ f:90, f2:55, dur:0.4, type:"sawtooth", vol:0.05, filter:420 });
+    } else if (id==="minigun"){
+      noise({ dur:0.05, f:3000*v, f2:1300, vol:0.09, wet:0.04 });
+      tone({ f:300*v, f2:150, dur:0.04, type:"triangle", vol:0.04 });
+    } else if (id==="railgun"){
+      tone({ f:2400*v, f2:180, dur:0.32, type:"sawtooth", vol:0.10, filter:5200, filter2:700, wet:0.3, layers:[0, 7] });
+      noise({ dur:0.28, filterType:"highpass", f:2600, vol:0.10, wet:0.25 });
+      tone({ f:140, f2:40, dur:0.36, type:"sine", vol:0.20, wet:0.2 });
+    } else if (id==="plasma"){
+      tone({ f:1180*v, f2:290, dur:0.20, type:"sine", vol:0.13, wet:0.25, layers:[0, 4] });
+      tone({ f:590*v, f2:210, dur:0.24, type:"triangle", vol:0.07, delay:0.015, wet:0.25 });
+      noise({ dur:0.12, filterType:"bandpass", f:2400, f2:700, q:2.2, vol:0.05, wet:0.2 });
+    }
+  },
+  // Raket-/algemene explosie.
+  explosion(big){
+    const s = big ? 1 : 0.62;
+    noise({ dur:0.65*s+0.15, f:1500, f2:90, vol:0.34*s, wet:0.35, sustain:0.22 });
+    tone({ f:120, f2:30, dur:0.6*s+0.1, type:"sine", vol:0.34*s, wet:0.2 });
+    noise({ dur:0.4, f:3400, f2:500, vol:0.07*s, delay:0.015, wet:0.2 });
+  },
+  // ---- Handgranaat: paradepaardje ----
+  grenadeThrow(){
+    // Whoosh: bandpass-ruis die omhoog en weer omlaag veegt.
+    noise({ dur:0.42, filterType:"bandpass", f:420, f2:1500, q:1.4, vol:0.10, attack:0.10, wet:0.08 });
+    noise({ dur:0.30, filterType:"bandpass", f:1500, f2:520, q:1.4, vol:0.07, delay:0.30, attack:0.06, wet:0.08 });
+    tone({ f:1250, f2:880, dur:0.09, type:"triangle", vol:0.025 }); // pin-klik
+  },
+  grenadeBoom(){
+    // Sub-boem + knal met lowpass-sweep + brokstukken + reverb-staart.
+    tone({ f:150, f2:29, dur:0.95, type:"sine", vol:0.55, wet:0.3 });
+    tone({ f:82, f2:26, dur:1.15, type:"sine", vol:0.42, delay:0.012, wet:0.35 });
+    noise({ dur:0.18, f:5200, f2:1400, vol:0.30, wet:0.25 });                 // initiële crack
+    noise({ dur:0.95, f:1900, f2:70, vol:0.44, wet:0.45, sustain:0.28 });     // hoofd-knal
+    for (let i=0;i<7;i++)                                                        // brokstukken
+      noise({ dur:rnd(0.05,0.14), filterType:"bandpass", f:rnd(900,3400), q:2.4,
+              vol:rnd(0.03,0.08), delay:rnd(0.08,0.55), wet:0.4 });
+    noise({ dur:1.5, f:420, f2:60, vol:0.13, delay:0.12, attack:0.05, wet:0.7 }); // rommel-staart
+  },
+  clusterBoom(){
+    tone({ f:130, f2:36, dur:0.45, type:"sine", vol:0.30, wet:0.3 });
+    noise({ dur:0.5, f:2200, f2:180, vol:0.26, wet:0.4, sustain:0.2 });
+    for (let i=0;i<4;i++)
+      noise({ dur:0.06, filterType:"bandpass", f:rnd(1200,3000), q:2.2,
+              vol:0.05, delay:rnd(0.04,0.3), wet:0.4 });
+  },
+  freeze(){
+    // Glazig: hoge bel-tonen + ijskraken (korte hoge ruis-tikjes).
+    [2093, 2637, 3136, 4186].forEach((f,i)=> bell(f*rnd(0.99,1.01), 0.045, i*0.045, 0.8));
+    for (let i=0;i<9;i++)
+      noise({ dur:0.035, filterType:"highpass", f:rnd(4200,7500), vol:rnd(0.02,0.05),
+              delay:rnd(0,0.4), wet:0.35 });
+    noise({ dur:0.7, filterType:"bandpass", f:3400, f2:1500, q:0.8, vol:0.05, attack:0.08, wet:0.4 });
+  },
+  fire(){
+    // Brandgranaat: whoosh + knetterende vuurpoel.
+    noise({ dur:0.8, filterType:"bandpass", f:380, f2:1100, q:0.7, vol:0.16, attack:0.07, wet:0.2 });
+    noise({ dur:1.6, f:750, f2:260, vol:0.10, delay:0.15, attack:0.12, wet:0.3 });
+    for (let i=0;i<12;i++)
+      noise({ dur:0.03, filterType:"bandpass", f:rnd(1400,4200), q:1.8,
+              vol:rnd(0.02,0.055), delay:rnd(0.1,1.5), wet:0.25 });
+  },
+  magnet(){
+    // Opbouwende hum + zap: toonhoogte en filter klimmen naar de knal toe.
+    tone({ f:98, f2:392, dur:0.75, type:"sawtooth", vol:0.055, filter:300, filter2:2600, wet:0.3, layers:[-8, 8] });
+    tone({ f:196, f2:784, dur:0.75, type:"triangle", vol:0.05, filter:600, filter2:3200, wet:0.3 });
+    noise({ dur:0.75, filterType:"bandpass", f:500, f2:3400, q:3.2, vol:0.06, attack:0.25, wet:0.35 });
+    tone({ f:1568, f2:2093, dur:0.16, type:"sine", vol:0.05, delay:0.68, wet:0.45 }); // zap-piek
+  },
+  weaponPickup(){
+    [392, 523.25, 659.25, 783.99].forEach((f,i)=> bell(f, 0.055, i*0.07, 0.9));
+    tone({ f:196, dur:0.7, type:"triangle", vol:0.05, wet:0.35 });
+  },
+  hit(){
+    if (!throttle("hit", 45)) return;
+    noise({ dur:0.055, filterType:"bandpass", f:rnd(700,1150), q:1.0, vol:0.055, wet:0.05 });
+    tone({ f:rnd(180,240), f2:95, dur:0.06, type:"triangle", vol:0.045 });
+  },
+  crit(){
+    if (!throttle("crit", 90)) return;
+    bell(1760, 0.05, 0, 0.5);
+    noise({ dur:0.09, filterType:"highpass", f:3800, vol:0.05, wet:0.2 });
+  },
+  monsterDie(kind){
+    if (!throttle("die", 55)) return;
+    if (kind === "elite"){
+      tone({ f:392, f2:65, dur:1.1, type:"sawtooth", vol:0.10, filter:1600, filter2:220, wet:0.5, layers:[-6, 6] });
+      noise({ dur:0.9, f:1100, f2:90, vol:0.24, wet:0.5, sustain:0.25 });
+      [523.25, 659.25, 783.99, 1046.5].forEach((f,i)=> bell(f, 0.06, 0.12+i*0.1, 1.1));
+    } else {
+      const base = kind==="ork" ? 150 : kind==="skelet" ? 300 : 420;
+      tone({ f:base*rnd(0.9,1.1), f2:base*0.32, dur:0.22, type:"triangle", vol:0.075, wet:0.18 });
+      noise({ dur:0.16, filterType:"bandpass", f:base*3.2, f2:base*1.2, q:0.9, vol:0.06, wet:0.15 });
+    }
+  },
+  pickup(){
+    if (!throttle("pickup", 50)) return;
+    bell(rnd(1240, 1420), 0.038, 0, 0.45); // zacht XP-belletje
+  },
+  gold(){
+    if (!throttle("gold", 70)) return;
+    bell(2093, 0.03, 0, 0.35);
+    bell(2637, 0.022, 0.045, 0.3);
+  },
+  levelup(){
+    [523.25, 659.25, 783.99, 1046.5].forEach((f,i)=> bell(f, 0.065, i*0.09, 1.0));
+    if (audioCtx) for (const f of [261.63, 329.63, 392])
+      padTone(f, audioCtx.currentTime + 0.05, 1.4, 0.045, sfxBus);
+  },
+  combo(){
+    [783.99, 1046.5, 1318.5].forEach((f,i)=> bell(f, 0.055, i*0.06, 0.8));
+    noise({ dur:0.25, filterType:"highpass", f:5200, vol:0.035, wet:0.4 });
+  },
+  hurt(){
+    if (!throttle("hurt", 160)) return;
+    tone({ f:165, f2:72, dur:0.24, type:"sawtooth", vol:0.075, filter:900, filter2:300, wet:0.15 });
+    noise({ dur:0.14, filterType:"bandpass", f:520, q:0.8, vol:0.07, wet:0.1 });
+  },
+  elite(){
+    // Dreigende aankondiging: lage strijkers-achtige akkoorden.
+    [98, 98, 130.81].forEach((f,i)=>{
+      if (!audioCtx) return;
+      const t0 = audioCtx.currentTime + i*0.22;
+      padTone(f, t0, 0.55, 0.085, sfxBus);
+      padTone(f*1.5, t0, 0.55, 0.05, sfxBus);
+      tone({ f:f*2, f2:f*1.94, dur:0.5, type:"sawtooth", vol:0.035, delay:i*0.22, filter:1100, wet:0.45 });
+    });
+    noise({ dur:0.8, f:300, f2:70, vol:0.10, attack:0.15, wet:0.5 });
+  },
+  gameOver(){
+    [392, 329.63, 261.63, 196].forEach((f,i)=>{
+      if (audioCtx) padTone(f, audioCtx.currentTime + i*0.34, 0.95, 0.07, sfxBus);
+      bell(f*2, 0.04, i*0.34, 1.0);
+    });
+  },
+  uiMove(){
+    if (!throttle("ui", 45)) return;
+    tone({ f:740, f2:880, dur:0.07, type:"triangle", vol:0.035, wet:0.15 });
+  },
+  uiConfirm(){
+    bell(880, 0.045, 0, 0.55);
+    bell(1318.5, 0.04, 0.06, 0.6);
+  },
+  loot(rarityIdx){
+    // Warmere jingles: bellen-arpeggio + pad-akkoord, rijker per tier.
+    const roots = [392, 440, 493.88, 523.25, 587.33, 659.25];
+    const root = roots[Math.min(rarityIdx, 5)];
+    const steps = rarityIdx >= 5 ? [0,4,7,12,16,19,24] :
+                  rarityIdx >= 3 ? [0,4,7,12,16] :
+                  [0,4,7,12].slice(0, 2+rarityIdx);
+    steps.forEach((n,i)=> bell(root*Math.pow(2,n/12), 0.052, i*0.085, 1.0));
+    if (audioCtx && rarityIdx >= 2)
+      for (const n of [0,4,7])
+        padTone(root/2*Math.pow(2,n/12), audioCtx.currentTime + 0.04, 1.5, 0.04, sfxBus);
+    if (rarityIdx >= 5){ // oranje fanfare: extra laag + sprankel
+      noise({ dur:0.9, filterType:"highpass", f:6000, vol:0.045, attack:0.1, wet:0.6 });
+      [1046.5, 1318.5, 1568, 2093].forEach((f,i)=> bell(f, 0.045, 0.5+i*0.09, 1.2));
+      tone({ f:130.81, f2:65.4, dur:0.9, type:"sine", vol:0.14, wet:0.4 });
+    }
+  },
+};
+
+// ---------- Staat ----------
+const store = {
+  get(k, d){ try { const v = localStorage.getItem("foreverloot_"+k); return v===null?d:JSON.parse(v); } catch(e){ return d; } },
+  set(k, v){ try { localStorage.setItem("foreverloot_"+k, JSON.stringify(v)); } catch(e){} },
+};
+let state = "menu"; // menu | playing | paused | levelup | gameover
+let selectedClass = store.get("class", "ridder");
+if (!CLASSES[selectedClass]) selectedClass = "ridder";
+let keys = {};
+let G = null; // run-staat
+let inputMode = "keyboard"; // "keyboard" | "controller" (UI-prompts)
+let padMove = { x:0, y:0, magnitude:0 };
+let prevPadButtons = [];
+let padName = "";
+// Selectie op keuzeschermen (v2.2): altijd één kaart gehighlight.
+// Menu gebruikt selectedClass als selectie; level-up en game-over
+// hebben een eigen index. navRepeat regelt herhaling bij vasthouden.
+let selectedChoice = 0;
+let gameOverSelection = 0; // 0 = opnieuw, 1 = menu
+let navRepeat = { dir:0, nextAt:0 };
+
+function newRun(cls){
+  const c = CLASSES[cls];
+  return {
+    cls, time:0, kills:0, gold:0, level:1, xp:0, pendingLevels:0,
+    combo:0, comboTimer:0, bestCombo:0, bestLoot:null, newRecord:false,
+    stats:{ maxHP:c.maxHP, hp:c.maxHP, damage:c.damage, fireRate:c.fireRate,
+            moveSpeed:c.moveSpeed, magnet:c.magnet, projectiles:1 },
+    player:{ x:WORLD_START.x, y:WORLD_START.y, r:18, flip:false, anim:0, moving:false, hurt:0 },
+    enemies:[], projectiles:[], drops:[], particles:[], bolts:[], toasts:[], rings:[],
+    grenades:[], firePools:[], magnetFields:[], deaths:[], grenade:newGrenadeState(),
+    spawnTimer:0.5, attackTimer:0.3, lastElite:0, flash:0, choices:[],
+    weapon:"pistool", bestWeapon:"pistool", weaponDrops:0, lootDrops:0,
+    clothing:{ hoofd:null, romp:null, voeten:null, handen:null, extra:null },
+    clothingApplied:{ maxHP:0, moveSpeed:0, fireRate:0, magnet:0 },
+    crit:0, reduction:0, goldBonus:0, reviveUsed:false,
+    aimAngle:0, muzzle:0, shake:0, spin:0, throwPose:0, levelGlow:0,
+    // Open wereld (v3.0)
+    cam:clampCamera(WORLD_START.x, WORLD_START.y),
+    zoneId:"grasveld", visitedZones:["grasveld"], distanceWalked:0,
+    dungeonsDone:{}, dungeon:null, mapOpen:false,
+    landmarksClaimed:{}, discoveredDungeons:{}, dayTime:0.35,
+  };
+}
+function startRun(){
+  G = newRun(selectedClass);
+  store.set("class", selectedClass);
+  state = "playing";
+}
+function highscore(cls){ return store.get("record_"+cls, null); }
+
+function toast(text, color, big){
+  G.toasts.push({ text, color:color||"#fff", t:0, life: big?3.2:2.2, big:!!big });
+  if (G.toasts.length > 4) G.toasts.shift();
+}
+function burst(x, y, color, n, speed){
+  if (G.particles.length > 420) return;
+  for (let i=0;i<n;i++){
+    const a = Math.random()*Math.PI*2, s = (0.3+Math.random()*0.7)*(speed||160);
+    G.particles.push({ x, y, vx:Math.cos(a)*s, vy:Math.sin(a)*s, t:0,
+                       life:0.4+Math.random()*0.4, color, size:3+Math.random()*4 });
+  }
+}
+
+// ---------- Spawnen & drops ----------
+function currentBounds(){
+  return G.dungeon ? { w:DUNGEON_W, h:DUNGEON_H } : { w:WORLD_W, h:WORLD_H };
+}
+function spawnEnemy(kind, opts){
+  opts = opts || {};
+  const base = ENEMIES[kind];
+  const p = G.player;
+  let x, y;
+  if (opts.x !== undefined){ x = opts.x; y = opts.y; }
+  else if (G.dungeon){
+    // Dungeon-gates: bovenkant en zijkanten van de kamer.
+    const gates = [[DUNGEON_W/2,90],[180,180],[DUNGEON_W-180,180],
+                   [180,DUNGEON_H-220],[DUNGEON_W-180,DUNGEON_H-220]];
+    const g = gates[Math.floor(Math.random()*gates.length)];
+    x = g[0] + (Math.random()-0.5)*120; y = g[1] + (Math.random()-0.5)*60;
+  } else {
+    const pt = spawnPointAround(p.x, p.y, Math.random);
+    x = pt.x; y = pt.y;
+  }
+  const zone = G.dungeon ? null : zoneAt(x, y);
+  const dist = G.dungeon ? 2600 : distFromStart(x, y);
+  const diff = G.dungeon ? (1.25 + G.dungeon.def.waves*0.08)
+                         : distanceDifficulty(dist) * (zone ? zone.danger : 1);
+  const hp = base.hp * hpMultiplier(G.time) * diff * (opts.hpMult || 1);
+  const shiny = opts.boss ? false : rollShiny(Math.random, kind);
+  const variant = zone ? zoneVariant(zone.id, kind) : null;
+  const e = { kind, x, y, hp, maxHP:hp, r:base.r * (opts.rMult || 1),
+    flash:0, flip:false, anim:Math.random()*2, stun:0, frozen:0,
+    kbx:0, kby:0, shiny, scale:0.92+Math.random()*0.18,
+    blinkSeed:Math.random()*10, dpsMult:Math.min(1.7, diff),
+    speedMult:Math.min(1.25, 0.95 + diff*0.12),
+    variantName: opts.bossName || (variant ? variant.name : null),
+    variantColor: variant ? variant.color : null,
+    boss: !!opts.boss, bossName: opts.bossName || null };
+  G.enemies.push(e);
+  if (kind === "elite" || opts.boss){ // intro: lichtring + vonken
+    G.rings.push({ x, y, r:10, maxR:150, t:0, color:"#facc15" });
+    burst(x, y, "#facc15", 30, 260);
+    burst(x, y, "#c084fc", 18, 200);
+  }
+  return e;
+}
+function dropLoot(x, y, luck, isElite){
+  G.lootDrops++;
+  // Eerste monsterbal: gegarandeerd wapen (min. groen). Tweede: kleding.
+  // Daarna: 35% wapen, 30% kleding, 35% stat-loot (elite: meer wapen).
+  let kind;
+  if (G.lootDrops === 1) kind = "wapen";
+  else if (G.lootDrops === 2) kind = "kleding";
+  else {
+    const r = Math.random();
+    const wChance = isElite ? 0.5 : 0.35;
+    kind = r < wChance ? "wapen" : (r < wChance + 0.3 ? "kleding" : "loot");
+  }
+  if (kind === "wapen"){
+    const roll = rollWeapon(Math.random, luck, G.lootDrops===1 ? 2 : 0);
+    G.drops.push({ type:"wapen", x, y, weapon:roll.weapon, rarity:roll.rarity, vx:0, vy:0, t:0 });
+  } else if (kind === "kleding"){
+    const item = rollClothing(Math.random, luck, G.lootDrops===2 ? 1 : 0);
+    G.drops.push({ type:"kleding", x, y, clothing:item, rarity:item.rarity, vx:0, vy:0, t:0 });
+  } else {
+    const item = rollItem(Math.random, luck);
+    G.drops.push({ type:"loot", x, y, item, rarity:item.rarity, vx:0, vy:0, t:0 });
+  }
+}
+function equipWeapon(weapon, rarity){
+  const cur = weaponById(G.weapon);
+  if (weaponScore(weapon) > weaponScore(cur) || weapon.id === cur.id){
+    G.weapon = weapon.id;
+    if (weaponScore(weapon) > weaponScore(weaponById(G.bestWeapon))) G.bestWeapon = weapon.id;
+    G.spin = 0;
+    toast("🔫 " + weapon.name + " (" + rarity.name + ") — " + weapon.desc,
+          rarity.color, weapon.tier >= 4);
+    SFX.weaponPickup(); SFX.loot(weapon.tier);
+    burst(G.player.x, G.player.y, rarity.color, 26, 240);
+    if (weapon.tier >= 4) G.flash = 0.3;
+  } else {
+    const gold = 15 + weapon.tier*20;
+    G.gold += gold;
+    toast(weapon.name + " ontmanteld: +" + gold + " goud (je " + cur.name + " is beter)", "#ffd94a");
+    SFX.pickup();
+  }
+}
+function refreshClothingStats(){
+  const s = G.stats, old = G.clothingApplied, total = outfitBonus(G.clothing);
+  s.maxHP += total.maxHP - old.maxHP;
+  s.hp = Math.min(s.maxHP, s.hp + Math.max(0, total.maxHP - old.maxHP));
+  s.moveSpeed += total.moveSpeed - old.moveSpeed;
+  s.fireRate += total.fireRate - old.fireRate;
+  s.magnet += total.magnet - old.magnet;
+  G.clothingApplied = { maxHP:total.maxHP, moveSpeed:total.moveSpeed,
+                        fireRate:total.fireRate, magnet:total.magnet };
+  G.crit = total.crit; G.reduction = total.reduction; G.goldBonus = total.gold;
+  applyCaps(s);
+}
+function equipClothing(item){
+  const cur = G.clothing[item.slot];
+  if (!cur || item.tier >= cur.tier){
+    G.clothing[item.slot] = item;
+    refreshClothingStats();
+    toast(CLOTHING[item.slot].icon + " " + clothingSummary(item),
+          item.rarity.color, item.tier >= 4);
+    SFX.loot(item.tier);
+    burst(G.player.x, G.player.y, item.rarity.color, 22, 220);
+    if (item.tier >= 4) G.flash = 0.3;
+  } else {
+    const gold = 10 + item.tier*15;
+    G.gold += gold;
+    toast(item.name + " verkocht: +" + gold + " goud (je " + cur.name + " is beter)", "#ffd94a");
+    SFX.pickup();
+  }
+}
+function killEnemy(e){
+  SFX.monsterDie(e.kind);
+  G.kills++;
+  G.combo++; G.comboTimer = 3;
+  if (G.combo > G.bestCombo) G.bestCombo = G.combo;
+  if (G.combo % 25 === 0){ G.gold += 25; SFX.combo(); toast("Combo "+G.combo+"x! +25 goud", "#ffb020"); }
+  const base = ENEMIES[e.kind];
+  const bonus = e.shiny ? shinyBonus(e.kind) : { xp:base.xp, gold:base.gold };
+  if (e.shiny)
+    toast("✨ Shiny " + (e.variantName || base.name) + " verslagen! 3x XP, 5x goud", "#fde047", true);
+  G.drops.push({ type:"xp", x:e.x, y:e.y, value:bonus.xp, vx:0, vy:0, t:0 });
+  if (e.kind === "elite" || e.shiny || Math.random() < 0.6)
+    G.drops.push({ type:"gold", x:e.x+10, y:e.y+6, value:bonus.gold, vx:0, vy:0, t:0 });
+  // Dood-animatie: monster lost op in sterretjes (zie drawGame).
+  G.deaths.push({ kind:e.kind, x:e.x, y:e.y, r:e.r, flip:e.flip,
+                  shiny:!!e.shiny, scale:e.scale||1, t:0,
+                  life:e.kind==="elite" ? 0.8 : 0.45 });
+  const luck = e.kind === "elite" ? 0.7
+    : (G.dungeon ? 0.18 : lootLuckForDistance(distFromStart(e.x, e.y)));
+  if (Math.random() < base.loot * (G.dungeon ? 1.6 : 1))
+    dropLoot(e.x, e.y, luck, e.kind === "elite");
+  const goo = ENEMIES[e.kind].color; // deeltjes in typekleur
+  burst(e.x, e.y, goo, e.kind==="elite"?44:14, 210);
+  burst(e.x, e.y, "#ffffff", e.kind==="elite"?10:3, 150);
+  if (e.boss){
+    G.flash = 0.4; SFX.elite();
+    toast("👑 " + e.bossName + " verslagen!", "#facc15", true);
+    completeDungeon(e.x, e.y);
+  } else if (e.kind === "elite"){
+    G.flash = 0.35; SFX.elite();
+    toast("⭐ Glorimax verslagen!", "#facc15", true);
+  }
+}
+function damageEnemy(e, dmg, opts){
+  if (!(opts && opts.noCrit) && G.crit > 0 && Math.random() < G.crit){
+    dmg *= 2;
+    burst(e.x, e.y, "#ffd94a", 8, 200);
+    SFX.crit();
+  }
+  e.hp -= dmg; e.flash = 0.08; SFX.hit();
+  if (Math.random()<0.5) burst(e.x, e.y, "#ffe08a", 2, 170);
+  if (e.hp <= 0 && !e.dead){ e.dead = true; killEnemy(e); }
+}
+function explode(x, y, radius, dmg, color){
+  G.rings.push({ x, y, r:8, maxR:radius, t:0, color:color||"#ff7b1c" });
+  burst(x, y, color||"#ff7b1c", 30, 320);
+  burst(x, y, "#ffd94a", 16, 220);
+  SFX.explosion(radius > 70);
+  G.shake = Math.max(G.shake, radius > 70 ? 6 : 3);
+  for (const e of G.enemies){
+    if (e.dead) continue;
+    const d = Math.hypot(e.x-x, e.y-y);
+    if (d < radius + e.r) damageEnemy(e, dmg * (d < radius*0.5 ? 1 : 0.6));
+  }
+}
+
+// ---------- Handgranaten in het spel (v2.3) ----------
+function grenadeDmgScale(){ return G.stats.damage / CLASSES[G.cls].damage; }
+function throwGrenades(manual){
+  const g = G.grenade;
+  if (g.timer > 0) return false;
+  const st = grenadeStats(g, grenadeDmgScale());
+  const target = findGrenadeTarget(G.enemies.filter(e=>!e.dead && Math.hypot(e.x-G.player.x,e.y-G.player.y)<900), st.radius);
+  if (!target) return false;
+  if (!manual && !grenadeAutoReady(target)) return false;
+  const p = G.player;
+  G.throwPose = 0.35; // gooi-pose: arm omhoog
+  for (let i=0;i<st.count;i++){
+    // Extra granaten landen in een ring rond het groepsdoel.
+    const a = i/st.count*Math.PI*2;
+    const off = i===0 ? 0 : st.radius*0.62;
+    const bnd = currentBounds();
+    const tx = Math.max(24, Math.min(bnd.w-24, target.x + Math.cos(a)*off));
+    const ty = Math.max(24, Math.min(bnd.h-24, target.y + Math.sin(a)*off));
+    const dist = Math.hypot(tx-p.x, ty-p.y);
+    G.grenades.push({ sx:p.x, sy:p.y-14, tx, ty, x:p.x, y:p.y-14, t:0,
+      dur: GRENADE_BASE.flight * Math.max(0.55, Math.min(1.25, dist/620)),
+      stats:st, cluster:false });
+  }
+  g.timer = st.cooldown;
+  g.thrown++;
+  SFX.grenadeThrow();
+  return true;
+}
+function explodeGrenade(x, y, st, isCluster){
+  const radius = isCluster ? 62 : st.radius;
+  const dmg = isCluster ? st.damage*0.42 : st.damage;
+  G.rings.push({ x, y, r:10, maxR:radius, t:0, color: st.freeze ? "#7dd3fc" : "#ffb020" });
+  burst(x, y, st.freeze ? "#bae6fd" : "#ff7b1c", isCluster?18:38, 380);
+  burst(x, y, "#ffd94a", isCluster?8:20, 260);
+  burst(x, y, "#4b5563", 12, 180);
+  if (!isCluster){ SFX.grenadeBoom(); G.shake = Math.max(G.shake, 7); G.flash = Math.max(G.flash, 0.14); }
+  else SFX.clusterBoom();
+  if (st.freeze && !isCluster) SFX.freeze();
+  for (const e of G.enemies){
+    if (e.dead) continue;
+    const d = Math.hypot(e.x-x, e.y-y);
+    if (d >= radius + e.r) continue;
+    const fall = d < radius*0.5 ? 1 : 0.62;
+    damageEnemy(e, dmg*fall);
+    if (e.dead) continue;
+    // Knockback + verdoving: de groep wordt even tegengehouden.
+    // Elite is zwaar: veel minder knockback en kortere verdoving.
+    const heavy = e.kind === "elite" ? 0.22 : 1;
+    const kb = st.knockback * fall * heavy;
+    const inv = 1/Math.max(1, d);
+    e.kbx += (e.x-x)*inv*kb; e.kby += (e.y-y)*inv*kb;
+    const stunT = (st.freeze || st.stun) * (e.kind==="elite" ? 0.35 : 1) * (isCluster?0.6:1);
+    e.stun = Math.max(e.stun, stunT);
+    if (st.freeze) e.frozen = Math.max(e.frozen, stunT);
+  }
+  if (!isCluster && st.cluster > 0){
+    const n = 2 + st.cluster;
+    for (let i=0;i<n;i++){
+      const a = Math.random()*Math.PI*2, d = radius*(0.5+Math.random()*0.7);
+      G.grenades.push({ sx:x, sy:y-30, tx:x+Math.cos(a)*d, ty:y+Math.sin(a)*d,
+        x, y:y-30, t:0, dur:0.38+Math.random()*0.15, stats:st, cluster:true });
+    }
+  }
+  if (!isCluster && st.fireDps > 0){
+    G.firePools.push({ x, y, r:radius*0.72, t:0, life:st.fireLife, dps:st.fireDps });
+    SFX.fire();
+  }
+}
+function landGrenade(gr){
+  const st = gr.stats;
+  if (!gr.cluster && st.magnetRadius > 0){
+    // Eerst alles naar het midden trekken, dan pas knallen.
+    G.magnetFields.push({ x:gr.tx, y:gr.ty, r:st.magnetRadius, t:0,
+                          life:st.magnetTime, stats:st });
+    SFX.magnet();
+    burst(gr.tx, gr.ty, "#c084fc", 18, 200);
+  } else explodeGrenade(gr.tx, gr.ty, st, gr.cluster);
+}
+
+// ---------- Aanvallen ----------
+function nearestEnemy(x, y, maxDist, exclude){
+  let best=null, bd=maxDist;
+  for (const e of G.enemies){
+    if (e.dead || (exclude && exclude.has(e))) continue;
+    const d = Math.hypot(e.x-x, e.y-y);
+    if (d < bd){ bd=d; best=e; }
+  }
+  return best;
+}
+function attack(){
+  const s = G.stats, p = G.player;
+  const weapon = weaponById(G.weapon);
+  const eff = effectiveWeapon(G.cls, weapon, s);
+  const target = nearestEnemy(p.x, p.y, 780);
+  if (!target){ G.spin = Math.max(0, G.spin - 0.05); return false; }
+  const baseAngle = Math.atan2(target.y-p.y, target.x-p.x);
+  G.aimAngle = baseAngle;
+  p.flip = Math.cos(baseAngle) < 0;
+  G.muzzle = 0.05;
+  G.shake = Math.max(G.shake, weapon.shake);
+  SFX.weapon(weapon.id);
+  const mx = p.x + Math.cos(baseAngle)*26, my = p.y + Math.sin(baseAngle)*10;
+  burst(mx, my, "#ffd94a", weapon.id==="shotgun" ? 8 : 3, 160);
+  if (weapon.hitscan){
+    // Railgun: straal door alles in de lijn.
+    for (let i=0;i<eff.pellets;i++){
+      const a = baseAngle + (i-(eff.pellets-1)/2)*0.06;
+      const x2 = p.x + Math.cos(a)*1500, y2 = p.y + Math.sin(a)*1500;
+      G.bolts.push({ x1:mx, y1:my, x2, y2, t:0, rail:true });
+      for (const e of G.enemies){
+        if (e.dead) continue;
+        const t = Math.max(0, Math.min(1, ((e.x-p.x)*Math.cos(a)+(e.y-p.y)*Math.sin(a))/1500));
+        const px = p.x + Math.cos(a)*1500*t, py = p.y + Math.sin(a)*1500*t;
+        if (Math.hypot(e.x-px, e.y-py) < e.r + 10) damageEnemy(e, eff.damage);
+      }
+    }
+    return true;
+  }
+  for (let i=0;i<eff.pellets;i++){
+    const spreadOff = weapon.spread ? (Math.random()-0.5)*weapon.spread : 0;
+    const fanOff = weapon.pellets > 1
+      ? (i/(eff.pellets-1) - 0.5) * weapon.spread
+      : (i-(eff.pellets-1)/2) * 0.07;
+    const a = baseAngle + fanOff + (weapon.pellets > 1 ? spreadOff*0.3 : spreadOff);
+    G.projectiles.push({
+      x:mx, y:my, px:mx, py:my,
+      vx:Math.cos(a)*weapon.bulletSpeed, vy:Math.sin(a)*weapon.bulletSpeed,
+      dmg:eff.damage, pierce:eff.pierce, aoe:weapon.aoe, life:weapon.life,
+      color:weapon.color, weaponId:weapon.id, chain:eff.chain,
+      hitCount:0, hitSet:new Set(), t:0 });
+  }
+  return true;
+}
+
+
+// ---------- Dungeons (v3.0) ----------
+// Ingangen staan in de wereld; binnen is een aparte donkere kamer
+// (1600x1000) met golven monsters en een mini-baas. Beloning
+// eenmalig per run; daarna is de ingang "voltooid".
+const DUNGEON_OBSTACLES = [
+  { x:360, y:300, w:64, h:180 }, { x:1176, y:300, w:64, h:180 },
+  { x:360, y:620, w:64, h:180 }, { x:1176, y:620, w:64, h:180 },
+  { x:768, y:430, w:64, h:140 },
+];
+function nearestDungeonEntrance(){
+  if (G.dungeon) return null;
+  let best = null, bd = 95;
+  for (const d of DUNGEONS){
+    const dist = Math.hypot(d.x - G.player.x, d.y - G.player.y);
+    if (dist < bd){ bd = dist; best = d; }
+  }
+  return best;
+}
+function nearDungeonExit(){
+  return G.dungeon &&
+    Math.hypot(G.player.x - DUNGEON_W/2, G.player.y - (DUNGEON_H-70)) < 85;
+}
+function enterDungeon(def){
+  if (G.dungeonsDone[def.id]){
+    toast(def.icon + " " + def.name + " is al voltooid deze run", "#94a3b8");
+    return false;
+  }
+  G.dungeon = { def, wave:0, phase:"waves", spawnQueue:0, spawnTimer:0,
+                returnX:G.player.x, returnY:G.player.y + 70 };
+  G.enemies = []; G.projectiles = []; G.grenades = [];
+  G.player.x = DUNGEON_W/2; G.player.y = DUNGEON_H - 140;
+  G.cam = clampCamera(G.player.x, G.player.y, DUNGEON_W, DUNGEON_H);
+  toast(def.icon + " Je betreedt: " + def.name, def.theme, true);
+  SFX.elite();
+  startDungeonWave();
+  return true;
+}
+function startDungeonWave(){
+  const d = G.dungeon; if (!d) return;
+  d.wave++;
+  if (d.wave > d.def.waves){
+    d.phase = "boss";
+    const boss = spawnEnemy("elite", { x:DUNGEON_W/2, y:210, boss:true,
+      bossName:d.def.boss, hpMult:0.85 + d.def.waves*0.22, rMult:1.3 });
+    boss.speedMult = 0.85;
+    toast("👑 Mini-baas: " + d.def.boss + "!", "#facc15", true);
+    SFX.elite();
+  } else {
+    d.spawnQueue = dungeonWaveSize(d.def, d.wave);
+    d.spawnTimer = 0;
+    toast("⚔️ Golf " + d.wave + " / " + d.def.waves, "#fca5a5");
+  }
+}
+function completeDungeon(x, y){
+  const d = G.dungeon; if (!d || d.phase === "done") return;
+  d.phase = "done";
+  G.dungeonsDone[d.def.id] = true;
+  const reward = dungeonReward(d.def);
+  G.gold += reward.gold;
+  dropLoot(x, y, reward.luck, true);
+  G.drops.push({ type:"gold", x:x+26, y:y+10, value:60, vx:0, vy:0, t:0 });
+  toast("🏆 " + d.def.name + " voltooid! +" + reward.gold +
+        " goud + schat — uitgang onderaan", "#ffd94a", true);
+  SFX.levelup();
+  burst(x, y, "#ffd94a", 60, 340);
+}
+function exitDungeon(){
+  const d = G.dungeon; if (!d) return;
+  const done = d.phase === "done";
+  G.player.x = d.returnX; G.player.y = d.returnY;
+  G.dungeon = null;
+  G.enemies = []; G.projectiles = []; G.grenades = [];
+  G.cam = clampCamera(G.player.x, G.player.y);
+  toast(done ? "🌤️ Terug in de open wereld — dungeon voltooid!"
+             : "🌤️ Je verlaat de dungeon (voortgang gereset)", "#7dd3fc");
+  SFX.uiConfirm();
+}
+function interact(){
+  if (G.dungeon){ if (nearDungeonExit()) exitDungeon(); return; }
+  const def = nearestDungeonEntrance();
+  if (def) enterDungeon(def);
+}
+function updateDungeon(dt){
+  const d = G.dungeon; if (!d) return;
+  if (d.phase === "waves"){
+    if (d.spawnQueue > 0){
+      d.spawnTimer -= dt;
+      if (d.spawnTimer <= 0){
+        d.spawnTimer = 0.55;
+        const n = Math.min(3, d.spawnQueue);
+        for (let i = 0; i < n; i++)
+          spawnEnemy(rollEnemyKind(G.time + 180, Math.random));
+        d.spawnQueue -= n;
+      }
+    } else if (!G.enemies.some(e => !e.dead)) startDungeonWave();
+  }
+}
+// Botsing met dungeon-zuilen (cirkel vs rechthoek, simpel wegduwen).
+function collideObstacles(ent){
+  if (!G.dungeon) return;
+  for (const o of DUNGEON_OBSTACLES){
+    const nx = Math.max(o.x, Math.min(o.x + o.w, ent.x));
+    const ny = Math.max(o.y, Math.min(o.y + o.h, ent.y));
+    const dx = ent.x - nx, dy = ent.y - ny;
+    const d2 = dx*dx + dy*dy, r = ent.r || 18;
+    if (d2 < r*r){
+      if (d2 < 0.01){ ent.y = o.y + o.h + r; continue; }
+      const d = Math.sqrt(d2);
+      ent.x = nx + dx/d*r; ent.y = ny + dy/d*r;
+    }
+  }
+}
+function updateWorld(dt){
+  const p = G.player;
+  G.dayTime = (G.dayTime + dt/240) % 1; // dag/nacht-cyclus 4 min
+  // Camera vloeiend achter de speler aan.
+  const bnd = currentBounds();
+  const target = clampCamera(p.x, p.y, bnd.w, bnd.h);
+  const k = Math.min(1, dt*6);
+  G.cam.x += (target.x - G.cam.x) * k;
+  G.cam.y += (target.y - G.cam.y) * k;
+  if (G.dungeon) return;
+  // Zone-wissel: naambord + ontdekking.
+  const zone = zoneAt(p.x, p.y);
+  if (zone.id !== G.zoneId){
+    G.zoneId = zone.id;
+    if (!G.visitedZones.includes(zone.id)) G.visitedZones.push(zone.id);
+    toast(zone.icon + " Je betreedt: " + zone.name, zone.accent, true);
+    SFX.uiConfirm();
+  }
+  for (const d of DUNGEONS)
+    if (!G.discoveredDungeons[d.id] &&
+        Math.hypot(d.x-p.x, d.y-p.y) < 1000){
+      G.discoveredDungeons[d.id] = true;
+      toast(d.icon + " Dungeon ontdekt: " + d.name, d.theme, true);
+    }
+  // Landmarks: schatkisten eenmalig, bron geneest.
+  for (const lm of LANDMARKS){
+    const dist = Math.hypot(lm.x-p.x, lm.y-p.y);
+    if (lm.kind === "kist" && !G.landmarksClaimed[lm.id] && dist < 62){
+      G.landmarksClaimed[lm.id] = true;
+      G.gold += 120;
+      dropLoot(lm.x, lm.y, 0.45, true);
+      toast("🎁 " + lm.name + " gevonden! +120 goud + schat", "#ffd94a", true);
+      SFX.loot(4);
+      burst(lm.x, lm.y, "#ffd94a", 44, 300);
+    } else if (lm.kind === "bron" && dist < 95 &&
+               G.stats.hp < G.stats.maxHP){
+      G.stats.hp = Math.min(G.stats.maxHP, G.stats.hp + 14*dt);
+      if (Math.random() < dt*8)
+        burst(p.x, p.y-10, "#7dd3fc", 2, 70);
+    }
+  }
+}
+
+// ---------- Update ----------
+function update(dt){
+  G.time += dt;
+  const s = G.stats, p = G.player;
+  // Bewegen
+  let dx=0, dy=0;
+  if (keys["a"]||keys["arrowleft"]) dx-=1;
+  if (keys["d"]||keys["arrowright"]) dx+=1;
+  if (keys["w"]||keys["arrowup"]) dy-=1;
+  if (keys["s"]||keys["arrowdown"]) dy+=1;
+  let speedFactor = 1;
+  if (!dx && !dy && padMove.magnitude > 0){
+    dx = padMove.x; dy = padMove.y; speedFactor = padMove.magnitude;
+  }
+  p.moving = !!(dx||dy);
+  if (p.moving){
+    const len = Math.hypot(dx,dy);
+    const mx = dx/len*s.moveSpeed*speedFactor*dt;
+    const my = dy/len*s.moveSpeed*speedFactor*dt;
+    p.x += mx; p.y += my;
+    G.distanceWalked += Math.hypot(mx, my);
+    if (dx) p.flip = dx<0;
+    p.anim += dt * (0.6 + speedFactor*0.7);
+    if (Math.random() < dt*14)
+      G.particles.push({ x:p.x+(Math.random()-0.5)*18, y:p.y+20,
+        vx:(Math.random()-0.5)*30, vy:-14-Math.random()*20, t:0,
+        life:0.45, color:"rgba(180,190,220,0.5)", size:3+Math.random()*3 });
+  }
+  collideObstacles(p);
+  { const bnd = currentBounds();
+    p.x = Math.max(24, Math.min(bnd.w-24, p.x));
+    p.y = Math.max(24, Math.min(bnd.h-24, p.y)); }
+  updateWorld(dt);
+  updateDungeon(dt);
+
+  // Spawnen (alleen in de open wereld; dungeon heeft eigen golven)
+  G.spawnTimer -= dt;
+  if (!G.dungeon && G.spawnTimer <= 0){
+    G.spawnTimer = spawnInterval(G.time);
+    const n = spawnBatch(G.time);
+    for (let i=0;i<n;i++) spawnEnemy(rollEnemyKind(G.time, Math.random));
+  }
+  if (!G.dungeon && G.time >= 60 && G.time - G.lastElite >= 60){
+    G.lastElite = G.time;
+    spawnEnemy("elite");
+    toast("⚠ Een wilde Glorimax verschijnt!", "#facc15", true); SFX.elite();
+  }
+
+  // Aanvallen (minigun: spin-up bouwt vuursnelheid op zolang er doel is)
+  const weapon = weaponById(G.weapon);
+  const eff = effectiveWeapon(G.cls, weapon, s);
+  if (weapon.spinup && nearestEnemy(p.x, p.y, 780))
+    G.spin = Math.min(1, G.spin + dt/1.2);
+  else if (!weapon.spinup) G.spin = 0;
+  else G.spin = Math.max(0, G.spin - dt/0.8);
+  G.attackTimer -= dt;
+  if (G.attackTimer <= 0){
+    const rate = eff.fireRate * (weapon.spinup ? 0.35 + 0.65*G.spin : 1);
+    if (attack()) G.attackTimer = 1/rate;
+    else G.attackTimer = 0.08;
+  }
+  G.muzzle = Math.max(0, G.muzzle - dt);
+  G.throwPose = Math.max(0, G.throwPose - dt);
+  G.levelGlow = Math.max(0, G.levelGlow - dt);
+  p.hurt = Math.max(0, (p.hurt||0) - dt);
+  G.shake = Math.max(0, G.shake - dt*26);
+
+  // Handgranaten: cooldown tikt af, auto-worp bij een echte groep.
+  G.grenade.timer = Math.max(0, G.grenade.timer - dt);
+  if (G.grenade.timer <= 0) throwGrenades(false);
+  for (const gr of G.grenades){
+    gr.t += dt;
+    const f = Math.min(1, gr.t/gr.dur);
+    gr.x = gr.sx + (gr.tx-gr.sx)*f;
+    gr.y = gr.sy + (gr.ty-gr.sy)*f - Math.sin(f*Math.PI)*105; // boog
+    if (f >= 1){ gr.dead = true; landGrenade(gr); }
+  }
+  G.grenades = G.grenades.filter(gr=>!gr.dead);
+  // Magnetische granaat: trekt monsters naar het midden, dan knal.
+  for (const mf of G.magnetFields){
+    mf.t += dt;
+    for (const e of G.enemies){
+      if (e.dead) continue;
+      const d = Math.hypot(mf.x-e.x, mf.y-e.y);
+      if (d > 26 && d < mf.r){
+        const pull = 330 * (e.kind==="elite" ? 0.3 : 1) * dt;
+        e.x += (mf.x-e.x)/d*pull; e.y += (mf.y-e.y)/d*pull;
+      }
+    }
+    if (mf.t >= mf.life){ mf.dead = true; explodeGrenade(mf.x, mf.y, mf.stats, false); }
+  }
+  G.magnetFields = G.magnetFields.filter(mf=>!mf.dead);
+  // Brandgranaat-vuurpoelen: schade over tijd aan wie erin staat.
+  for (const fp of G.firePools){
+    fp.t += dt;
+    if (Math.random() < dt*22)
+      G.particles.push({ x:fp.x+(Math.random()-0.5)*fp.r*1.5,
+        y:fp.y+(Math.random()-0.5)*fp.r*0.8, vx:0, vy:-46-Math.random()*40,
+        t:0, life:0.5, color:Math.random()<0.5?"#ff7b1c":"#ffd94a", size:4+Math.random()*4 });
+    for (const e of G.enemies)
+      if (!e.dead && Math.hypot(e.x-fp.x, e.y-fp.y) < fp.r + e.r)
+        damageEnemy(e, fp.dps*dt, { noCrit:true });
+  }
+  G.firePools = G.firePools.filter(fp=>fp.t<fp.life);
+  G.enemies = G.enemies.filter(e=>!e.dead);
+
+  // Projectielen (kogels met tracers, raketten/plasma met explosie)
+  for (const pr of G.projectiles){
+    pr.t += dt; pr.px = pr.x; pr.py = pr.y;
+    pr.x += pr.vx*dt; pr.y += pr.vy*dt;
+    for (const e of G.enemies){
+      if (e.dead || pr.hitSet.has(e)) continue;
+      if (Math.hypot(e.x-pr.x, e.y-pr.y) < e.r + 6){
+        pr.hitSet.add(e);
+        if (pr.aoe){
+          explode(pr.x, pr.y, pr.aoe, pr.dmg, pr.color);
+          pr.hitCount++;
+          if (pr.weaponId === "raketwerper" || pr.hitCount >= pr.pierce) pr.dead = true;
+        } else {
+          damageEnemy(e, pr.dmg);
+          if (pr.chain){
+            const other = nearestEnemy(e.x, e.y, 158, pr.hitSet);
+            if (other){
+              G.bolts.push({ x1:e.x, y1:e.y, x2:other.x, y2:other.y, t:0 });
+              damageEnemy(other, pr.dmg * 0.3);
+            }
+          }
+          pr.hitCount++;
+          if (pr.hitCount >= pr.pierce) pr.dead = true;
+        }
+        if (pr.dead) break;
+      }
+    }
+    if (!pr.dead && pr.t >= pr.life){
+      if (pr.aoe && pr.weaponId === "raketwerper") explode(pr.x, pr.y, pr.aoe, pr.dmg, pr.color);
+      pr.dead = true;
+    }
+    if (Math.hypot(pr.x-p.x, pr.y-p.y) > 1250) pr.dead = true;
+  }
+  G.projectiles = G.projectiles.filter(pr=>!pr.dead);
+
+  // Vijanden bewegen + contactschade (begrensd totaal, min reductie)
+  let dpsSum = 0;
+  const sm = speedMultiplier(G.time);
+  for (const e of G.enemies){
+    if (e.dead) continue;
+    e.flash = Math.max(0, e.flash - dt);
+    e.stun = Math.max(0, (e.stun||0) - dt);
+    e.frozen = Math.max(0, (e.frozen||0) - dt);
+    // Knockback van granaten werkt altijd, ook tijdens verdoving.
+    e.x += (e.kbx||0)*dt; e.y += (e.kby||0)*dt;
+    const kbDecay = Math.exp(-6*dt);
+    e.kbx = (e.kbx||0)*kbDecay; e.kby = (e.kby||0)*kbDecay;
+    const d = Math.hypot(p.x-e.x, p.y-e.y) || 1;
+    if (e.stun <= 0){
+      const sp = ENEMIES[e.kind].speed * sm * (e.speedMult || 1);
+      e.x += (p.x-e.x)/d*sp*dt; e.y += (p.y-e.y)/d*sp*dt;
+      e.anim += dt * (ENEMIES[e.kind].speed/52);
+    }
+    collideObstacles(e);
+    e.flip = p.x < e.x;
+    // Te ver achtergebleven monsters recyclen naar een nieuw spawnpunt
+    // rond de speler (elite/baas nooit), zodat de horde meebeweegt.
+    if (!G.dungeon && e.kind !== "elite" && d > 1900){
+      const pt = spawnPointAround(p.x, p.y, Math.random);
+      e.x = pt.x; e.y = pt.y;
+    }
+    if (d < e.r + p.r && e.stun <= 0) dpsSum += ENEMIES[e.kind].dps * (e.dpsMult || 1);
+  }
+  const list = G.enemies.filter(e=>!e.dead);
+  if (list.length <= 160){
+    for (let i=0;i<list.length;i++) for (let j=i+1;j<list.length;j++){
+      const a=list[i], b=list[j];
+      const dx=b.x-a.x, dy=b.y-a.y, d=Math.hypot(dx,dy), min=a.r+b.r;
+      if (d>0.01 && d<min){
+        const push=(min-d)/2*0.5;
+        a.x-=dx/d*push; a.y-=dy/d*push; b.x+=dx/d*push; b.y+=dy/d*push;
+      }
+    }
+  }
+  G.enemies = G.enemies.filter(e=>!e.dead);
+  if (dpsSum > 0){
+    s.hp -= Math.min(dpsSum, MAX_CONTACT_DPS) * (1 - G.reduction) * dt;
+    p.hurt = 0.25; // pijn-flash op de trainer
+    if (Math.random() < dt*3) SFX.hurt();
+    if (s.hp <= 0){
+      if (G.clothing.hoofd && G.clothing.hoofd.tier === 5 && !G.reviveUsed){
+        G.reviveUsed = true;
+        s.hp = s.maxHP * 0.5;
+        G.flash = 0.5; G.shake = 8;
+        toast("👑 De Gouden kroon redt je! 50% HP terug", "#ff8000", true);
+        burst(p.x, p.y, "#ff8000", 50, 320);
+        for (const e of G.enemies){
+          const d = Math.hypot(e.x-p.x, e.y-p.y) || 1;
+          if (d < 248){ e.x += (e.x-p.x)/d*180; e.y += (e.y-p.y)/d*180; }
+        }
+        SFX.levelup();
+      } else { s.hp = 0; gameOver(); return; }
+    }
+  }
+
+  // Drops: magneet + oppakken
+  for (const d of G.drops){
+    d.t += dt;
+    const dist = Math.hypot(p.x-d.x, p.y-d.y) || 1;
+    if (dist < s.magnet){
+      const pull = 420*dt;
+      d.x += (p.x-d.x)/dist*pull; d.y += (p.y-d.y)/dist*pull;
+    }
+    if (dist < 26) { d.dead = true; pickup(d); }
+  }
+  G.drops = G.drops.filter(d=>!d.dead);
+
+  // Combo-timer, effecten
+  if (G.comboTimer > 0){ G.comboTimer -= dt; if (G.comboTimer<=0) G.combo = 0; }
+  G.flash = Math.max(0, G.flash - dt);
+  for (const pt of G.particles){ pt.t+=dt; pt.x+=pt.vx*dt; pt.y+=pt.vy*dt; }
+  G.particles = G.particles.filter(pt=>pt.t<pt.life);
+  for (const b of G.bolts) b.t += dt;
+  G.bolts = G.bolts.filter(b=>b.t<(b.rail?0.22:0.15));
+  for (const r of G.rings){ r.t += dt; r.r += (r.maxR-r.r)*dt*14; }
+  G.rings = G.rings.filter(r=>r.t<0.35);
+  if (G.clothing.extra && G.clothing.extra.tier === 5 && Math.random() < dt*30)
+    burst(p.x, p.y+14, "#ff8000", 1, 40);
+  for (const dth of G.deaths) dth.t += dt;
+  G.deaths = G.deaths.filter(dth=>dth.t<dth.life);
+  for (const t of G.toasts) t.t += dt;
+  G.toasts = G.toasts.filter(t=>t.t<t.life);
+}
+
+function pickup(d){
+  if (d.type === "xp"){
+    G.xp += d.value;
+    let ups = 0;
+    while (G.xp >= xpNeeded(G.level)){ G.xp -= xpNeeded(G.level); G.level++; ups++; }
+    if (ups > 0){
+      G.pendingLevels += ups;
+      G.stats.hp = Math.min(G.stats.maxHP, G.stats.hp + 5*ups);
+      openLevelUp();
+    }
+  } else if (d.type === "gold"){
+    G.gold += Math.round(d.value * (1 + G.goldBonus)); SFX.gold();
+  } else if (d.type === "wapen"){
+    equipWeapon(d.weapon, d.rarity);
+  } else if (d.type === "kleding"){
+    equipClothing(d.clothing);
+  } else if (d.type === "loot"){
+    const item = d.item;
+    applyItem(item, G.stats);
+    if (!G.bestLoot || item.rarity.weight < G.bestLoot.rarity.weight) G.bestLoot = item;
+    toast(itemSummary(item), item.rarity.color, item.rarity.id==="paars"||item.rarity.id==="oranje");
+    SFX.loot(RARITIES.indexOf(item.rarity));
+    burst(G.player.x, G.player.y, item.rarity.color, 24, 220);
+    if (item.rarity.id==="paars"||item.rarity.id==="oranje") G.flash = 0.3;
+  }
+}
+function openLevelUp(){
+  if (G.pendingLevels <= 0) return;
+  G.choices = rollChoices(Math.random, G.weapon, G.clothing, G.grenade);
+  selectedChoice = 0;
+  navRepeat = { dir:0, nextAt:0 };
+  state = "levelup";
+  G.levelGlow = 1.2; // gouden gloed rond de trainer
+  burst(G.player.x, G.player.y, "#fde047", 30, 240);
+  SFX.levelup();
+}
+function chooseUpgrade(i){
+  if (!G.choices[i]) return;
+  const choice = G.choices[i];
+  if (choice.id === "granaat"){
+    applyGrenadeUpgrade(G.grenade, choice.grenade.id);
+    const st = grenadeStats(G.grenade, grenadeDmgScale());
+    toast("💣 " + choice.grenade.title + " (nu: " + st.count + "x, " +
+          Math.round(st.damage) + " schade, elke " +
+          (Math.round(st.cooldown*10)/10) + "s)", "#ffb020", true);
+    SFX.weaponPickup();
+    burst(G.player.x, G.player.y, "#ffb020", 26, 240);
+  }
+  else if (choice.id === "wapen") equipWeapon(choice.weapon, RARITIES[choice.weapon.tier]);
+  else if (choice.id === "kleding") equipClothing(choice.clothing);
+  else applyUpgrade(choice, G.stats);
+  G.pendingLevels--;
+  if (G.pendingLevels > 0) openLevelUp();
+  else state = "playing";
+}
+function gameOver(){
+  SFX.gameOver();
+  gameOverSelection = 0;
+  navRepeat = { dir:0, nextAt:0 };
+  state = "gameover";
+  const rec = highscore(G.cls);
+  const score = { time:Math.floor(G.time), kills:G.kills, level:G.level };
+  if (!rec || score.time > rec.time){
+    store.set("record_"+G.cls, score);
+    G.newRecord = !!rec;
+  }
+  SFX.elite();
+}
+
+// ---------- Tekenen ----------
+function text(str, x, y, size, color, align){
+  ctx.font = "bold " + size + "px monospace";
+  ctx.textAlign = align || "center";
+  ctx.fillStyle = "rgba(0,0,0,0.65)";
+  ctx.fillText(str, x+2, y+2);
+  ctx.fillStyle = color || "#fff";
+  ctx.fillText(str, x, y);
+}
+function panel(x, y, w, h, border){
+  const r = 10;
+  const grad = ctx.createLinearGradient(x, y, x, y+h);
+  grad.addColorStop(0, "rgba(14,116,144,0.92)");
+  grad.addColorStop(1, "rgba(8,47,73,0.94)");
+  ctx.beginPath();
+  ctx.moveTo(x+r, y);
+  ctx.lineTo(x+w-r, y); ctx.quadraticCurveTo(x+w, y, x+w, y+r);
+  ctx.lineTo(x+w, y+h-r); ctx.quadraticCurveTo(x+w, y+h, x+w-r, y+h);
+  ctx.lineTo(x+r, y+h); ctx.quadraticCurveTo(x, y+h, x, y+h-r);
+  ctx.lineTo(x, y+r); ctx.quadraticCurveTo(x, y, x+r, y);
+  ctx.closePath();
+  ctx.fillStyle = grad; ctx.fill();
+  ctx.strokeStyle = border || "#2dd4bf"; ctx.lineWidth = 2.5; ctx.stroke();
+  ctx.strokeStyle = "rgba(255,255,255,0.14)"; ctx.lineWidth = 1;
+  ctx.strokeRect(x+4.5, y+4.5, w-9, h-9);
+}
+function bar(x, y, w, h, frac, color, bg){
+  ctx.fillStyle = bg || "#141830"; ctx.fillRect(x,y,w,h);
+  const fw = w*Math.max(0,Math.min(1,frac));
+  if (fw > 0){
+    const grad = ctx.createLinearGradient(x, y, x, y+h);
+    grad.addColorStop(0, shade(color.length===4 ? "#"+color[1]+color[1]+color[2]+color[2]+color[3]+color[3] : color, 1.5));
+    grad.addColorStop(0.5, color);
+    grad.addColorStop(1, shade(color.length===4 ? "#"+color[1]+color[1]+color[2]+color[2]+color[3]+color[3] : color, 0.6));
+    ctx.fillStyle = grad; ctx.fillRect(x,y,fw,h);
+    ctx.fillStyle = "rgba(255,255,255,0.35)"; ctx.fillRect(x,y,fw,Math.max(2,h/4));
+  }
+  ctx.strokeStyle = "rgba(0,0,0,0.8)"; ctx.lineWidth = 1.5;
+  ctx.strokeRect(x+0.5,y+0.5,w-1,h-1);
+}
+function fmtTime(t){
+  const m = Math.floor(t/60), s = Math.floor(t%60);
+  return m + ":" + String(s).padStart(2,"0");
+}
+let arenaCanvas = null, vignetteCanvas = null;
+function buildArena(){
+  const c = makeCanvas(ARENA_W*RENDER_SCALE, ARENA_H*RENDER_SCALE);
+  const g = c.getContext("2d");
+  g.scale(RENDER_SCALE, RENDER_SCALE);
+  let seed = 20261222;
+  const rnd = ()=>{ seed|=0; seed=seed+0x6D2B79F5|0;
+    let t=Math.imul(seed^seed>>>15,1|seed); t=t+Math.imul(t^t>>>7,61|t)^t;
+    return ((t^t>>>14)>>>0)/4294967296; };
+  // Grasveld in dambord-tegels, zoals een vrolijke route in de zon.
+  const tile = 48;
+  for (let ty=0; ty<ARENA_H/tile; ty++) for (let tx=0; tx<ARENA_W/tile; tx++){
+    const x = tx*tile, y = ty*tile, v = rnd();
+    const base = (tx+ty)%2===0 ? [111,194,83] : [98,181,74];
+    const f = 0.94 + v*0.12;
+    g.fillStyle = "rgb("+Math.round(base[0]*f)+","+Math.round(base[1]*f)+","+Math.round(base[2]*f)+")";
+    g.fillRect(x, y, tile, tile);
+    // Zandpad: horizontale route + verticale afslag in het midden.
+    const onPath = (y>=ARENA_H/2-48 && y<ARENA_H/2+48) ||
+                   (x>=ARENA_W/2-48 && x<ARENA_W/2+48);
+    if (onPath){
+      g.fillStyle = (tx+ty)%2===0 ? "#ecd28f" : "#e4c87e";
+      g.fillRect(x, y, tile, tile);
+      for (let i=0;i<8;i++){
+        g.fillStyle = rnd()<0.5 ? "rgba(160,120,60,0.25)" : "rgba(255,246,200,0.35)";
+        g.fillRect(x+4+rnd()*(tile-8), y+4+rnd()*(tile-8), 3, 3);
+      }
+    }
+    // Hoog gras (sprietjes), bloemen en klavertjes buiten het pad.
+    if (!onPath && rnd() < 0.75){
+      for (let i=0;i<7;i++){
+        const gx = x+5+rnd()*(tile-10), gy = y+tile-5-rnd()*14;
+        g.strokeStyle = rnd()<0.6 ? "#3f9142" : "#57b84e"; g.lineWidth = 2.5;
+        g.beginPath(); g.moveTo(gx, gy);
+        g.lineTo(gx+(rnd()-0.5)*7, gy-9-rnd()*8); g.stroke();
+      }
+    }
+    if (!onPath && rnd() < 0.30){
+      const fx = x+8+rnd()*(tile-16), fy = y+8+rnd()*(tile-16);
+      g.fillStyle = ["#f472b6","#facc15","#ffffff","#c084fc"][Math.floor(rnd()*4)];
+      g.fillRect(fx-4,fy-1,9,3); g.fillRect(fx-1,fy-4,3,9);
+      g.fillStyle = "#fff7cc"; g.fillRect(fx-1,fy-1,3,3);
+    }
+  }
+  // Bloemenkrans / stenen cirkel in het midden van de route.
+  g.strokeStyle = "rgba(255,255,255,0.45)"; g.lineWidth = 3;
+  g.setLineDash([10,8]);
+  g.beginPath(); g.arc(ARENA_W/2, ARENA_H/2, 86, 0, Math.PI*2); g.stroke();
+  g.setLineDash([]);
+  for (let i=0;i<16;i++){
+    const a = i/16*Math.PI*2;
+    g.fillStyle = i%2 ? "#f472b6" : "#facc15";
+    g.fillRect(ARENA_W/2+Math.cos(a)*86-3, ARENA_H/2+Math.sin(a)*86-3, 6, 6);
+  }
+  // Hekjes langs de rand (wit hout met schaduw).
+  g.fillStyle = "rgba(0,0,0,0.18)"; g.fillRect(0,20,ARENA_W,5); g.fillRect(0,ARENA_H-25,ARENA_W,5);
+  g.fillStyle = "#f8fafc";
+  g.fillRect(0,14,ARENA_W,5); g.fillRect(0,ARENA_H-19,ARENA_W,5);
+  g.fillRect(14,0,5,ARENA_H); g.fillRect(ARENA_W-19,0,5,ARENA_H);
+  for (let x=12;x<ARENA_W;x+=42){
+    g.fillStyle = "#ffffff"; g.fillRect(x,6,9,20); g.fillRect(x,ARENA_H-26,9,20);
+    g.fillStyle = "#cbd5e1"; g.fillRect(x,6,9,4); g.fillRect(x,ARENA_H-26,9,4);
+  }
+  for (let y=34;y<ARENA_H-20;y+=42){
+    g.fillStyle = "#ffffff"; g.fillRect(6,y,9,20); g.fillRect(ARENA_W-15,y,9,20);
+    g.fillStyle = "#cbd5e1"; g.fillRect(6,y,9,4); g.fillRect(ARENA_W-15,y,9,4);
+  }
+  // Bomen in de hoeken en langs de randen: stam + gelaagde kroon.
+  const tree = (x,y,s)=>{
+    g.fillStyle = "rgba(0,0,0,0.20)";
+    g.beginPath(); g.ellipse(x,y+16*s,20*s,6*s,0,0,Math.PI*2); g.fill();
+    g.fillStyle = "#8a5a2b"; g.fillRect(x-4*s,y,8*s,18*s);
+    g.fillStyle = "#6d4520"; g.fillRect(x+1*s,y,3*s,18*s);
+    const blobs = [[0,-22,24],[-17,-10,18],[17,-10,18],[0,-6,21]];
+    for (const [bx,by,br] of blobs){
+      g.fillStyle = "#2f7d32";
+      g.beginPath(); g.arc(x+bx*s,y+by*s,br*s,0,Math.PI*2); g.fill();
+      g.fillStyle = "#43a047";
+      g.beginPath(); g.arc(x+(bx-4)*s,y+(by-5)*s,br*0.68*s,0,Math.PI*2); g.fill();
+      g.fillStyle = "#66bb6a";
+      g.beginPath(); g.arc(x+(bx-7)*s,y+(by-9)*s,br*0.36*s,0,Math.PI*2); g.fill();
+    }
+    g.fillStyle = "#ef4444";
+    for (let i=0;i<4;i++) g.fillRect(x+(rnd()-0.5)*34*s, y-(8+rnd()*24)*s, 4, 4);
+  };
+  tree(46,52,1.05); tree(ARENA_W-46,52,1.05);
+  tree(46,ARENA_H-52,1.05); tree(ARENA_W-46,ARENA_H-52,1.05);
+  tree(ARENA_W/2-190,44,0.8); tree(ARENA_W/2+190,44,0.8);
+  tree(ARENA_W/2-190,ARENA_H-44,0.8); tree(ARENA_W/2+190,ARENA_H-44,0.8);
+  arenaCanvas = c;
+  // Lichte zonnige vignette (veel frisser dan de donkere v2.0).
+  const v = makeCanvas(ARENA_W*RENDER_SCALE, ARENA_H*RENDER_SCALE);
+  const vg = v.getContext("2d");
+  vg.scale(RENDER_SCALE, RENDER_SCALE);
+  const rad = vg.createRadialGradient(ARENA_W/2,ARENA_H/2,350,ARENA_W/2,ARENA_H/2,860);
+  rad.addColorStop(0,"rgba(255,250,200,0.10)");
+  rad.addColorStop(0.65,"rgba(0,0,0,0)");
+  rad.addColorStop(1,"rgba(20,60,30,0.22)");
+  vg.fillStyle = rad; vg.fillRect(0,0,ARENA_W,ARENA_H);
+  vignetteCanvas = v;
+}
+function drawArena(){
+  if (!arenaCanvas) buildArena();
+  ctx.drawImage(arenaCanvas, 0, 0, ARENA_W, ARENA_H);
+}
+function drawVignette(){
+  if (vignetteCanvas) ctx.drawImage(vignetteCanvas, 0, 0, ARENA_W, ARENA_H);
+}
+
+// ---------- Open wereld tekenen (v3.0) ----------
+// Veranderende omgeving: zones vloeien in elkaar over (grondkleur
+// mengt bij zonegrenzen), paden verbinden het midden met alle
+// dungeons, decoratie per chunk (deterministisch, alleen zichtbare
+// chunks), weer per zone en een dag/nacht-cyclus.
+function hexRgb(hex){
+  const n = parseInt(hex.slice(1), 16);
+  return [(n>>16)&255, (n>>8)&255, n&255];
+}
+function mixColor(a, b, f){
+  const A = hexRgb(a), B = hexRgb(b);
+  return "rgb(" + A.map((v,i)=>Math.round(v+(B[i]-v)*f)).join(",") + ")";
+}
+function groundColorAt(x, y, checker){
+  const zone = zoneAt(x, y);
+  let col = zone.ground[checker ? 0 : 1];
+  // Overgang: binnen 200px van een zonegrens mengen met de buurzone.
+  const lx = x % ZONE_SIZE, ly = y % ZONE_SIZE;
+  const edge = Math.min(lx, ZONE_SIZE-lx, ly, ZONE_SIZE-ly);
+  if (edge < 200){
+    const nx = lx < ZONE_SIZE-lx ? x-260 : x+260;
+    const ny = ly < ZONE_SIZE-ly ? y-260 : y+260;
+    const other = (lx < ZONE_SIZE-lx || ZONE_SIZE-lx < 200) &&
+                  Math.min(lx, ZONE_SIZE-lx) < Math.min(ly, ZONE_SIZE-ly)
+      ? zoneAt(nx, y) : zoneAt(x, ny);
+    if (other.id !== zone.id)
+      col = mixColor(col, other.ground[checker ? 0 : 1], (1-edge/200)*0.55);
+  }
+  return col;
+}
+function distToSegment(px, py, x1, y1, x2, y2){
+  const dx = x2-x1, dy = y2-y1, len2 = dx*dx + dy*dy || 1;
+  const t = Math.max(0, Math.min(1, ((px-x1)*dx + (py-y1)*dy)/len2));
+  return Math.hypot(px-(x1+dx*t), py-(y1+dy*t));
+}
+function onPath(x, y){
+  if (Math.abs(y - WORLD_H/2) < 52 || Math.abs(x - WORLD_W/2) < 52) return true;
+  for (const d of DUNGEONS)
+    if (distToSegment(x, y, WORLD_START.x, WORLD_START.y, d.x, d.y) < 44)
+      return true;
+  return false;
+}
+const decorCache = new Map();
+function visibleDecor(){
+  const cam = G.cam, items = [];
+  const cx0 = Math.max(0, Math.floor(cam.x/CHUNK_SIZE)-1);
+  const cy0 = Math.max(0, Math.floor(cam.y/CHUNK_SIZE)-1);
+  const cx1 = Math.min(WORLD_W/CHUNK_SIZE-1, Math.floor((cam.x+ARENA_W)/CHUNK_SIZE)+1);
+  const cy1 = Math.min(WORLD_H/CHUNK_SIZE-1, Math.floor((cam.y+ARENA_H)/CHUNK_SIZE)+1);
+  for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++){
+    const key = cx + "," + cy;
+    if (!decorCache.has(key)){
+      if (decorCache.size > 500) decorCache.clear();
+      decorCache.set(key, chunkDecor(cx, cy));
+    }
+    for (const it of decorCache.get(key)) items.push(it);
+  }
+  return items;
+}
+function drawDecorItem(it){
+  const { x, y, s } = it;
+  drawShadow(x, y+14*s, 34*s);
+  if (it.kind === "boom" || it.kind === "bloem"){
+    ctx.fillStyle = "#8a5a2b"; ctx.fillRect(x-4*s, y, 8*s, 18*s);
+    for (const [bx,by,br] of [[0,-22,24],[-17,-10,18],[17,-10,18],[0,-6,21]]){
+      ctx.fillStyle = "#2f7d32";
+      ctx.beginPath(); ctx.arc(x+bx*s, y+by*s, br*s, 0, Math.PI*2); ctx.fill();
+      ctx.fillStyle = "#43a047";
+      ctx.beginPath(); ctx.arc(x+(bx-4)*s, y+(by-5)*s, br*0.68*s, 0, Math.PI*2); ctx.fill();
+    }
+    ctx.fillStyle = it.kind === "bloem" ? "#f472b6" : "#ef4444";
+    for (let i = 0; i < 4; i++)
+      ctx.fillRect(x + Math.sin(it.v*20+i*2.4)*20*s, y-(10+i*7)*s, 5, 5);
+  } else if (it.kind === "den" || it.kind === "schaduw"){
+    const dark = it.kind === "schaduw";
+    ctx.fillStyle = "#6d4520"; ctx.fillRect(x-4*s, y, 8*s, 16*s);
+    for (let i = 0; i < 3; i++){
+      const w = (44-i*11)*s, yy = y - i*20*s;
+      ctx.fillStyle = dark ? ["#1e3a2f","#26503e","#2f6349"][i]
+                           : ["#1f6b3a","#27854a","#35a35c"][i];
+      ctx.beginPath();
+      ctx.moveTo(x-w/2, yy); ctx.lineTo(x+w/2, yy); ctx.lineTo(x, yy-30*s);
+      ctx.closePath(); ctx.fill();
+    }
+    if (dark){ ctx.fillStyle = "#c084fc";
+      ctx.fillRect(x-2, y-58*s, 4, 4); }
+  } else if (it.kind === "cactus"){
+    ctx.fillStyle = "#2e8b57";
+    ctx.fillRect(x-6*s, y-38*s, 12*s, 44*s);
+    ctx.fillRect(x-18*s, y-26*s, 8*s, 18*s); ctx.fillRect(x-18*s, y-26*s, 14*s, 7*s);
+    ctx.fillRect(x+10*s, y-32*s, 8*s, 20*s); ctx.fillRect(x+4*s, y-32*s, 14*s, 7*s);
+    ctx.fillStyle = "#f472b6"; ctx.fillRect(x-3*s, y-44*s, 6*s, 6*s);
+  } else if (it.kind === "lava"){
+    ctx.fillStyle = "#3f3430";
+    ctx.beginPath(); ctx.ellipse(x, y, 30*s, 13*s, 0, 0, Math.PI*2); ctx.fill();
+    const glow = 0.65 + 0.35*Math.sin(performance.now()/300 + it.v*9);
+    ctx.fillStyle = "rgba(255,90,20," + glow + ")";
+    ctx.beginPath(); ctx.ellipse(x, y, 21*s, 8.5*s, 0, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = "#ffd94a";
+    ctx.beginPath(); ctx.ellipse(x-4*s, y-1, 8*s, 3.5*s, 0, 0, Math.PI*2); ctx.fill();
+  } else if (it.kind === "palm"){
+    ctx.strokeStyle = "#a9743f"; ctx.lineWidth = 7*s; ctx.lineCap = "round";
+    ctx.beginPath(); ctx.moveTo(x, y+8*s);
+    ctx.quadraticCurveTo(x+8*s, y-22*s, x+16*s, y-40*s); ctx.stroke();
+    ctx.strokeStyle = "#35a35c"; ctx.lineWidth = 5*s;
+    for (let i = 0; i < 5; i++){
+      const a = -0.4 - i*0.55;
+      ctx.beginPath(); ctx.moveTo(x+16*s, y-40*s);
+      ctx.quadraticCurveTo(x+16*s+Math.cos(a)*26*s, y-40*s+Math.sin(a)*20*s-8*s,
+                           x+16*s+Math.cos(a)*40*s, y-40*s+Math.sin(a)*30*s+8*s);
+      ctx.stroke();
+    }
+  } else if (it.kind === "zuil"){
+    ctx.fillStyle = "#d6d3d1"; ctx.fillRect(x-9*s, y-46*s, 18*s, 52*s);
+    ctx.fillStyle = "#a8a29e"; ctx.fillRect(x+3*s, y-46*s, 6*s, 52*s);
+    ctx.fillStyle = "#e7e5e4"; ctx.fillRect(x-13*s, y-54*s, 26*s, 9*s);
+    ctx.fillRect(x-13*s, y+4*s, 26*s, 8*s);
+    ctx.fillStyle = "#65a30d";
+    ctx.fillRect(x-9*s, y-30*s, 5*s, 22*s);
+  }
+}
+const chunkGroundCache = new Map();
+function chunkGround(cx, cy){
+  const key = cx + "," + cy;
+  if (chunkGroundCache.has(key)) return chunkGroundCache.get(key);
+  if (chunkGroundCache.size > 80) chunkGroundCache.clear();
+  const c = makeCanvas(CHUNK_SIZE*RENDER_SCALE, CHUNK_SIZE*RENDER_SCALE);
+  const g = c.getContext("2d");
+  g.scale(RENDER_SCALE, RENDER_SCALE);
+  const tile = 40, ox = cx*CHUNK_SIZE, oy = cy*CHUNK_SIZE;
+  for (let ty = 0; ty < CHUNK_SIZE/tile; ty++)
+    for (let tx = 0; tx < CHUNK_SIZE/tile; tx++){
+      const wx = ox + tx*tile, wy = oy + ty*tile;
+      const ccx = wx + tile/2, ccy = wy + tile/2;
+      const checker = (Math.floor(wx/tile) + Math.floor(wy/tile)) % 2 === 0;
+      g.fillStyle = groundColorAt(ccx, ccy, checker);
+      g.fillRect(tx*tile, ty*tile, tile, tile);
+      if (onPath(ccx, ccy)){
+        g.fillStyle = checker ? "#ecd28f" : "#e4c87e";
+        g.globalAlpha = 0.9;
+        g.fillRect(tx*tile, ty*tile, tile, tile);
+        g.globalAlpha = 1;
+      }
+      if (ccx > 500 && ccx < 2300 && ccy > 6400 && ccy < 7900 &&
+          Math.hypot(ccx-1400, ccy-7150) < 620){
+        g.fillStyle = checker ? "#38bdf8" : "#2ea8e0";
+        g.fillRect(tx*tile, ty*tile, tile, tile);
+        g.fillStyle = "rgba(255,255,255,0.5)";
+        if ((tx*7+ty*13+cx+cy)%5===0) g.fillRect(tx*tile+8, ty*tile+18, 16, 3);
+      }
+    }
+  chunkGroundCache.set(key, c);
+  return c;
+}
+function drawWorldGround(){
+  const cam = G.cam;
+  const cx0 = Math.max(0, Math.floor(cam.x/CHUNK_SIZE));
+  const cy0 = Math.max(0, Math.floor(cam.y/CHUNK_SIZE));
+  const cx1 = Math.min(WORLD_W/CHUNK_SIZE-1, Math.floor((cam.x+ARENA_W)/CHUNK_SIZE));
+  const cy1 = Math.min(WORLD_H/CHUNK_SIZE-1, Math.floor((cam.y+ARENA_H)/CHUNK_SIZE));
+  for (let cy = cy0; cy <= cy1; cy++)
+    for (let cx = cx0; cx <= cx1; cx++)
+      ctx.drawImage(chunkGround(cx, cy), cx*CHUNK_SIZE, cy*CHUNK_SIZE,
+                    CHUNK_SIZE, CHUNK_SIZE);
+  ctx.fillStyle = "#57534e";
+  if (cam.x < 60) ctx.fillRect(0, cam.y, 26, ARENA_H);
+  if (cam.y < 60) ctx.fillRect(cam.x, 0, ARENA_W, 26);
+  if (cam.x + ARENA_W > WORLD_W-60) ctx.fillRect(WORLD_W-26, cam.y, 26, ARENA_H);
+  if (cam.y + ARENA_H > WORLD_H-60) ctx.fillRect(cam.x, WORLD_H-26, ARENA_W, 26);
+}
+function drawEntrancesAndLandmarks(){
+  for (const d of DUNGEONS){
+    if (!isOnScreen(d.x, d.y, G.cam, 160)) continue;
+    const done = G.dungeonsDone[d.id];
+    drawShadow(d.x, d.y+34, 130);
+    // Poort: stenen boog in themakleur met donkere opening.
+    ctx.fillStyle = "#57534e"; ctx.fillRect(d.x-58, d.y-78, 116, 112);
+    ctx.fillStyle = "#78716c"; ctx.fillRect(d.x-58, d.y-78, 116, 16);
+    ctx.fillStyle = done ? "#44403c" : "#0b0e1a";
+    ctx.beginPath();
+    ctx.moveTo(d.x-34, d.y+34); ctx.lineTo(d.x-34, d.y-28);
+    ctx.arc(d.x, d.y-28, 34, Math.PI, 0);
+    ctx.lineTo(d.x+34, d.y+34); ctx.closePath(); ctx.fill();
+    if (!done){
+      const glow = 0.35 + 0.25*Math.sin(performance.now()/260);
+      ctx.fillStyle = d.theme; ctx.globalAlpha = glow;
+      ctx.beginPath(); ctx.arc(d.x, d.y-6, 26, 0, Math.PI*2); ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+    ctx.fillStyle = d.theme;
+    ctx.fillRect(d.x-58, d.y-92, 116, 14);
+    text(d.icon + " " + d.name + (done ? " ✓" : ""), d.x, d.y-102, 17,
+         done ? "#94a3b8" : "#fff");
+  }
+  for (const lm of LANDMARKS){
+    if (!isOnScreen(lm.x, lm.y, G.cam, 120)) continue;
+    if (lm.kind === "kist"){
+      if (G.landmarksClaimed[lm.id]) continue;
+      drawShadow(lm.x, lm.y+16, 54);
+      ctx.fillStyle = "#8a5a2b"; ctx.fillRect(lm.x-26, lm.y-12, 52, 30);
+      ctx.fillStyle = "#a9743f"; ctx.fillRect(lm.x-26, lm.y-24, 52, 14);
+      ctx.fillStyle = "#ffd94a"; ctx.fillRect(lm.x-4, lm.y-14, 8, 16);
+      const tw = Math.sin(performance.now()/200) > 0;
+      if (tw) text("✨", lm.x+30, lm.y-24, 18, "#fde047");
+      text("🎁 " + lm.name, lm.x, lm.y-40, 15, "#ffd94a");
+    } else {
+      drawShadow(lm.x, lm.y+20, 110);
+      ctx.fillStyle = "#a8a29e";
+      ctx.beginPath(); ctx.ellipse(lm.x, lm.y+8, 56, 20, 0, 0, Math.PI*2); ctx.fill();
+      ctx.fillStyle = "#38bdf8";
+      ctx.beginPath(); ctx.ellipse(lm.x, lm.y+4, 46, 15, 0, 0, Math.PI*2); ctx.fill();
+      ctx.fillStyle = "rgba(255,255,255,0.75)";
+      const jet = 26 + Math.sin(performance.now()/180)*7;
+      ctx.fillRect(lm.x-3, lm.y-jet, 6, jet);
+      ctx.beginPath(); ctx.arc(lm.x, lm.y-jet, 9, 0, Math.PI*2); ctx.fill();
+      text("💧 Genezingsbron (+HP)", lm.x, lm.y-52, 15, "#7dd3fc");
+    }
+  }
+}
+function drawDungeonGround(){
+  const def = G.dungeon.def, tile = 48;
+  for (let ty = 0; ty < DUNGEON_H/tile; ty++)
+    for (let tx = 0; tx < DUNGEON_W/tile; tx++){
+      ctx.fillStyle = (tx+ty)%2===0 ? "#2b2f3a" : "#242833";
+      ctx.fillRect(tx*tile, ty*tile, tile, tile);
+    }
+  ctx.fillStyle = def.theme; ctx.globalAlpha = 0.14;
+  ctx.fillRect(0, 0, DUNGEON_W, DUNGEON_H); ctx.globalAlpha = 1;
+  // Muren rondom + fakkels.
+  ctx.fillStyle = "#171a24";
+  ctx.fillRect(0,0,DUNGEON_W,44); ctx.fillRect(0,DUNGEON_H-44,DUNGEON_W,44);
+  ctx.fillRect(0,0,44,DUNGEON_H); ctx.fillRect(DUNGEON_W-44,0,44,DUNGEON_H);
+  ctx.fillStyle = "#3f465c";
+  ctx.fillRect(0,40,DUNGEON_W,6); ctx.fillRect(0,DUNGEON_H-46,DUNGEON_W,6);
+  ctx.fillRect(40,0,6,DUNGEON_H); ctx.fillRect(DUNGEON_W-46,0,6,DUNGEON_H);
+  for (const [fx,fy] of [[120,70],[DUNGEON_W-120,70],[120,DUNGEON_H-90],
+                         [DUNGEON_W-120,DUNGEON_H-90],[DUNGEON_W/2,70]]){
+    const fl = 1 + Math.sin(performance.now()/90 + fx)*0.18;
+    const glow = ctx.createRadialGradient(fx,fy,4,fx,fy,130*fl);
+    glow.addColorStop(0,"rgba(255,170,60,0.5)");
+    glow.addColorStop(1,"rgba(255,120,20,0)");
+    ctx.fillStyle = glow;
+    ctx.beginPath(); ctx.arc(fx,fy,130*fl,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle = "#8a5a2b"; ctx.fillRect(fx-3, fy, 6, 20);
+    ctx.fillStyle = "#ffb020";
+    ctx.beginPath(); ctx.ellipse(fx, fy-8, 7*fl, 12*fl, 0, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = "#fff3c4";
+    ctx.beginPath(); ctx.ellipse(fx, fy-6, 3.5, 6*fl, 0, 0, Math.PI*2); ctx.fill();
+  }
+  // Zuilen (obstakels) + uitgang-portaal onderaan.
+  for (const o of DUNGEON_OBSTACLES){
+    drawShadow(o.x+o.w/2, o.y+o.h+8, o.w+26);
+    ctx.fillStyle = "#4b5268"; ctx.fillRect(o.x, o.y, o.w, o.h);
+    ctx.fillStyle = "#626b87"; ctx.fillRect(o.x, o.y, o.w, 14);
+    ctx.fillRect(o.x, o.y+o.h-14, o.w, 14);
+    ctx.fillStyle = def.theme; ctx.globalAlpha = 0.7;
+    ctx.fillRect(o.x+o.w/2-3, o.y+18, 6, o.h-36); ctx.globalAlpha = 1;
+  }
+  const ex = DUNGEON_W/2, ey = DUNGEON_H-70;
+  const pulse = 0.5 + 0.3*Math.sin(performance.now()/240);
+  ctx.fillStyle = "#7dd3fc"; ctx.globalAlpha = pulse;
+  ctx.beginPath(); ctx.ellipse(ex, ey, 44, 26, 0, 0, Math.PI*2); ctx.fill();
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = "#e0f2fe";
+  ctx.beginPath(); ctx.ellipse(ex, ey, 26, 15, 0, 0, Math.PI*2); ctx.fill();
+  text("🚪 Uitgang", ex, ey-42, 16, "#bae6fd");
+  text(def.icon + " " + def.name +
+       (G.dungeon.phase === "boss" ? " — MINI-BAAS!" :
+        G.dungeon.phase === "done" ? " — voltooid 🏆" :
+        " — golf " + Math.max(1,G.dungeon.wave) + "/" + def.waves),
+       DUNGEON_W/2, 92, 22, def.theme);
+}
+// Weer + dag/nacht als scherm-overlay (prestatie-veilig: vaste aantallen).
+function drawWeatherAndDayNight(){
+  const t = performance.now()/1000;
+  if (G.dungeon){
+    ctx.fillStyle = "rgba(4,6,18,0.30)";
+    ctx.fillRect(0, 0, ARENA_W, ARENA_H);
+    return;
+  }
+  // Dag/nacht: 0.35 = ochtend; nacht maakt het blauw-donker.
+  const sun = Math.sin(G.dayTime * Math.PI * 2 - Math.PI/2);
+  const night = Math.max(0, -sun);
+  if (night > 0.03){
+    ctx.fillStyle = "rgba(10,16,60," + (night*0.34) + ")";
+    ctx.fillRect(0, 0, ARENA_W, ARENA_H);
+  } else if (sun < 0.35){
+    ctx.fillStyle = "rgba(255,140,60,0.10)"; // zonsondergang-gloed
+    ctx.fillRect(0, 0, ARENA_W, ARENA_H);
+  }
+  const zone = G.zoneId;
+  const rndAt = (i, salt)=> {
+    const v = Math.sin(i*127.1 + salt*311.7) * 43758.5453;
+    return v - Math.floor(v);
+  };
+  if (zone === "dennenbos" || zone === "schaduw"){ // regen
+    ctx.strokeStyle = "rgba(165,210,255,0.55)"; ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let i = 0; i < 90; i++){
+      const x = (rndAt(i,1)*ARENA_W + t*180) % (ARENA_W+40) - 20;
+      const y = (rndAt(i,2)*ARENA_H + t*620) % (ARENA_H+30) - 15;
+      ctx.moveTo(x, y); ctx.lineTo(x-5, y+16);
+    }
+    ctx.stroke();
+  } else if (zone === "sneeuw"){ // sneeuwvlokken
+    ctx.fillStyle = "rgba(255,255,255,0.9)";
+    for (let i = 0; i < 110; i++){
+      const x = (rndAt(i,3)*ARENA_W + Math.sin(t+i)*26 + t*24) % ARENA_W;
+      const y = (rndAt(i,4)*ARENA_H + t*(46+rndAt(i,5)*50)) % ARENA_H;
+      ctx.fillRect(x, y, 3.5, 3.5);
+    }
+  } else if (zone === "vulkaan"){ // as + vonken omhoog
+    for (let i = 0; i < 70; i++){
+      const x = (rndAt(i,6)*ARENA_W + Math.sin(t*1.4+i)*20) % ARENA_W;
+      const y = ARENA_H - ((rndAt(i,7)*ARENA_H + t*(36+rndAt(i,8)*44)) % ARENA_H);
+      ctx.fillStyle = i%4===0 ? "rgba(255,150,50,0.9)" : "rgba(120,110,105,0.65)";
+      ctx.fillRect(x, y, 3.5, 3.5);
+    }
+    ctx.fillStyle = "rgba(255,90,20,0.07)";
+    ctx.fillRect(0, 0, ARENA_W, ARENA_H);
+  } else if (zone === "woestijn"){ // zandwaas
+    ctx.strokeStyle = "rgba(230,200,140,0.4)"; ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    for (let i = 0; i < 46; i++){
+      const x = (rndAt(i,9)*ARENA_W + t*330) % (ARENA_W+80) - 40;
+      const y = rndAt(i,10)*ARENA_H + Math.sin(t*2+i)*8;
+      ctx.moveTo(x, y); ctx.lineTo(x+34, y+3);
+    }
+    ctx.stroke();
+  } else if (zone === "bloemen"){ // bloemblaadjes
+    for (let i = 0; i < 42; i++){
+      const x = (rndAt(i,11)*ARENA_W + Math.sin(t*0.9+i*1.7)*34 + t*16) % ARENA_W;
+      const y = (rndAt(i,12)*ARENA_H + t*30) % ARENA_H;
+      ctx.fillStyle = i%3===0 ? "rgba(250,204,21,0.8)" : "rgba(244,114,182,0.75)";
+      ctx.fillRect(x, y, 5, 3.5);
+    }
+  }
+}
+function drawMinimap(){
+  if (G.dungeon){
+    panel(10, 72, 196, 40, G.dungeon.def.theme);
+    text(G.dungeon.def.icon + " " + G.dungeon.def.name, 108, 98, 14, "#fff");
+    return;
+  }
+  const rect = { x:12, y:74, w:168, h:168 };
+  panel(rect.x-4, rect.y-4, rect.w+8, rect.h+34, "#2dd4bf");
+  const cell = rect.w/3;
+  ZONES.forEach((z, i)=>{
+    ctx.fillStyle = z.ground[0];
+    ctx.globalAlpha = G.visitedZones.includes(z.id) ? 1 : 0.45;
+    ctx.fillRect(rect.x + (i%3)*cell, rect.y + Math.floor(i/3)*cell, cell, cell);
+    ctx.globalAlpha = 1;
+  });
+  for (const d of DUNGEONS){
+    if (!G.discoveredDungeons[d.id] && !G.dungeonsDone[d.id]) continue;
+    const pt = minimapProject(d.x, d.y, rect);
+    text(G.dungeonsDone[d.id] ? "✓" : "🏰", pt.x, pt.y+5, 13, "#fff");
+  }
+  for (const lm of LANDMARKS){
+    if (lm.kind === "kist" && G.landmarksClaimed[lm.id]) continue;
+    const pt = minimapProject(lm.x, lm.y, rect);
+    ctx.fillStyle = lm.kind === "bron" ? "#38bdf8" : "#ffd94a";
+    ctx.fillRect(pt.x-3, pt.y-3, 6, 6);
+  }
+  const elite = G.enemies.find(e=>e.kind==="elite" && !e.dead);
+  if (elite){
+    const pt = minimapProject(elite.x, elite.y, rect);
+    ctx.fillStyle = "#facc15";
+    ctx.beginPath(); ctx.arc(pt.x, pt.y, 5, 0, Math.PI*2); ctx.fill();
+  }
+  const pp = minimapProject(G.player.x, G.player.y, rect);
+  ctx.fillStyle = "#fff";
+  ctx.strokeStyle = "#e3352c"; ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.arc(pp.x, pp.y, 5.5, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+  const zone = zoneAt(G.player.x, G.player.y);
+  text(zone.icon + " " + zone.name, rect.x+rect.w/2, rect.y+rect.h+22, 14, "#fff");
+}
+function drawBigMap(){
+  ctx.fillStyle = "rgba(5,8,20,0.78)"; ctx.fillRect(0,0,ARENA_W,ARENA_H);
+  text("🗺️ Wereldkaart — Forever Loot", ARENA_W/2, 52, 32, "#ffd94a");
+  const rect = { x:ARENA_W/2-250, y:76, w:500, h:500 };
+  const cell = rect.w/3;
+  ZONES.forEach((z, i)=>{
+    const x = rect.x + (i%3)*cell, y = rect.y + Math.floor(i/3)*cell;
+    ctx.fillStyle = z.ground[0];
+    ctx.globalAlpha = G.visitedZones.includes(z.id) ? 1 : 0.4;
+    ctx.fillRect(x, y, cell, cell); ctx.globalAlpha = 1;
+    ctx.strokeStyle = "rgba(0,0,0,0.35)"; ctx.lineWidth = 2;
+    ctx.strokeRect(x, y, cell, cell);
+    text(z.icon, x+cell/2, y+cell/2-6, 30, "#fff");
+    text(z.name, x+cell/2, y+cell/2+24, 15, "#fff");
+  });
+  for (const d of DUNGEONS){
+    const pt = minimapProject(d.x, d.y, rect);
+    text(G.dungeonsDone[d.id] ? "✓" : "🏰", pt.x, pt.y+7, 20, "#fff");
+    if (G.discoveredDungeons[d.id] || G.dungeonsDone[d.id])
+      text(d.name, pt.x, pt.y+28, 12, "#fff");
+  }
+  for (const lm of LANDMARKS){
+    if (lm.kind === "kist" && G.landmarksClaimed[lm.id]) continue;
+    const pt = minimapProject(lm.x, lm.y, rect);
+    text(lm.kind === "bron" ? "💧" : "🎁", pt.x, pt.y+6, 17, "#fff");
+  }
+  const pp = minimapProject(G.player.x, G.player.y, rect);
+  ctx.fillStyle = "#fff"; ctx.strokeStyle = "#e3352c"; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.arc(pp.x, pp.y, 8, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+  text("Jij", pp.x, pp.y-16, 14, "#fff");
+  const done = Object.keys(G.dungeonsDone).length;
+  text("Zones verkend: " + G.visitedZones.length + "/9   •   Dungeons: " +
+       done + "/" + DUNGEONS.length + "   •   Gelopen: " +
+       Math.round(G.distanceWalked/50) + " m",
+       ARENA_W/2, rect.y+rect.h+38, 18, "#cfe8ff");
+  text(inputMode === "controller" ? "Y of B = kaart sluiten" : "Tab of Esc = kaart sluiten",
+       ARENA_W/2, rect.y+rect.h+66, 16, "#aab");
+}
+function drawEliteArrow(){
+  const elite = G.enemies.find(e=>(e.kind==="elite" || e.boss) && !e.dead);
+  if (!elite || isOnScreen(elite.x, elite.y, G.cam, -20)) return;
+  const sx = elite.x - G.cam.x, sy = elite.y - G.cam.y;
+  const cx = ARENA_W/2, cy = ARENA_H/2;
+  const a = Math.atan2(sy-cy, sx-cx);
+  const ex = Math.max(46, Math.min(ARENA_W-46, cx + Math.cos(a)*ARENA_W*0.46));
+  const ey = Math.max(96, Math.min(ARENA_H-70, cy + Math.sin(a)*ARENA_H*0.42));
+  ctx.save(); ctx.translate(ex, ey); ctx.rotate(a);
+  ctx.fillStyle = "#facc15";
+  ctx.beginPath(); ctx.moveTo(22,0); ctx.lineTo(-10,-13); ctx.lineTo(-4,0);
+  ctx.lineTo(-10,13); ctx.closePath(); ctx.fill();
+  ctx.restore();
+  text("⭐", ex, ey-24, 18, "#facc15");
+}
+function drawInteractPrompt(){
+  let label = null;
+  if (G.dungeon){
+    if (nearDungeonExit()) label = "🚪 Uitgang verlaten";
+  } else {
+    const def = nearestDungeonEntrance();
+    if (def) label = G.dungeonsDone[def.id]
+      ? def.icon + " " + def.name + " — voltooid ✓"
+      : def.icon + " " + def.name + " betreden";
+  }
+  if (!label) return;
+  const key = inputMode === "controller" ? "A" : "E";
+  const txt = "[" + key + "] " + label;
+  ctx.font = "bold 19px monospace";
+  const w = ctx.measureText(txt).width + 44;
+  panel(ARENA_W/2-w/2, ARENA_H-118, w, 42, "#ffd94a");
+  text(txt, ARENA_W/2, ARENA_H-90, 19, "#ffd94a");
+}
+
+function drawGame(){
+  ctx.save();
+  if (G.shake > 0.2)
+    ctx.translate((Math.random()-0.5)*G.shake*2, (Math.random()-0.5)*G.shake*2);
+  ctx.translate(-G.cam.x, -G.cam.y);
+  const decor = G.dungeon ? [] : visibleDecor();
+  if (G.dungeon) drawDungeonGround();
+  else { drawWorldGround(); drawEntrancesAndLandmarks(); }
+  for (const it of decor) if (it.y <= G.player.y) drawDecorItem(it);
+  const p = G.player;
+  // Drops: XP-sterretjes, goudmunten en rood-witte monsterballen
+  // (generiek ontwerp; knop + straal tonen de zeldzaamheidskleur).
+  for (const d of G.drops){
+    const bob = Math.sin(d.t*6)*3;
+    drawShadow(d.x, d.y+13, d.type==="xp"||d.type==="gold" ? 16 : 30);
+    if (d.type==="xp"){
+      ctx.save(); ctx.translate(d.x,d.y+bob); ctx.rotate(d.t*2.2);
+      ctx.fillStyle="#fde047"; ctx.strokeStyle="#ca8a04"; ctx.lineWidth=1.6;
+      ctx.beginPath();
+      for (let i=0;i<10;i++){
+        const a = -Math.PI/2 + i*Math.PI/5, rr = i%2 ? 4.2 : 9;
+        const sx = Math.cos(a)*rr, sy = Math.sin(a)*rr;
+        if (i===0) ctx.moveTo(sx,sy); else ctx.lineTo(sx,sy);
+      }
+      ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.restore();
+    } else if (d.type==="gold"){
+      ctx.fillStyle="#ffd94a"; ctx.beginPath();
+      ctx.arc(d.x,d.y+bob,6,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle="#b8860b"; ctx.fillRect(d.x-1,d.y+bob-4,2,8);
+    } else {
+      const c = d.rarity.color;
+      const tier = RARITIES.indexOf(d.rarity);
+      const pulse = tier >= 3 ? 1+Math.sin(d.t*8)*0.15 : 1;
+      if (tier >= 3){
+        ctx.fillStyle = c; ctx.globalAlpha = 0.25;
+        ctx.fillRect(d.x-3, d.y-70, 6, 62); ctx.globalAlpha = 1;
+      }
+      ctx.save(); ctx.translate(d.x,d.y+bob); ctx.scale(pulse,pulse);
+      ctx.rotate(Math.sin(d.t*3)*0.12);
+      // Bal: rode bovenkant, witte onderkant, zwarte band, knop in
+      // zeldzaamheidskleur. Generiek, zonder logo.
+      ctx.beginPath(); ctx.arc(0,0,14,Math.PI,0); ctx.closePath();
+      ctx.fillStyle="#e3352c"; ctx.fill();
+      ctx.beginPath(); ctx.arc(0,0,14,0,Math.PI); ctx.closePath();
+      ctx.fillStyle="#f8fafc"; ctx.fill();
+      ctx.fillStyle="rgba(255,255,255,0.55)";
+      ctx.beginPath(); ctx.ellipse(-5,-7,4.5,2.6,-0.6,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle="#1f2937"; ctx.fillRect(-14,-2,28,4);
+      ctx.beginPath(); ctx.arc(0,0,5,0,Math.PI*2);
+      ctx.fillStyle="#1f2937"; ctx.fill();
+      ctx.beginPath(); ctx.arc(0,0,3.4,0,Math.PI*2);
+      ctx.fillStyle=c; ctx.fill();
+      ctx.beginPath(); ctx.arc(0,0,1.6,0,Math.PI*2);
+      ctx.fillStyle="#ffffff"; ctx.fill();
+      ctx.strokeStyle="rgba(15,23,42,0.85)"; ctx.lineWidth=1.8;
+      ctx.beginPath(); ctx.arc(0,0,14,0,Math.PI*2); ctx.stroke();
+      ctx.restore();
+      const icon = d.type==="wapen" ? "🔫" :
+                   d.type==="kleding" ? CLOTHING[d.clothing.slot].icon : "✨";
+      text(icon, d.x, d.y-20+bob, 17, "#fff");
+    }
+  }
+  // Vuurpoelen (brandgranaat) en magneetvelden onder de monsters.
+  for (const fp of G.firePools){
+    const fade = Math.min(1, (fp.life-fp.t)/0.6);
+    ctx.globalAlpha = 0.5*fade;
+    ctx.fillStyle = "#c2410c";
+    ctx.beginPath(); ctx.ellipse(fp.x, fp.y, fp.r, fp.r*0.62, 0, 0, Math.PI*2); ctx.fill();
+    ctx.globalAlpha = 0.55*fade;
+    ctx.fillStyle = "#ff7b1c";
+    ctx.beginPath(); ctx.ellipse(fp.x, fp.y, fp.r*0.72, fp.r*0.44, 0, 0, Math.PI*2); ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+  for (const mf of G.magnetFields){
+    const f = mf.t/mf.life;
+    ctx.strokeStyle = "rgba(192,132,252,"+(0.35+0.55*f)+")"; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.arc(mf.x, mf.y, mf.r*(1-f*0.75), 0, Math.PI*2); ctx.stroke();
+    ctx.strokeStyle = "rgba(192,132,252,0.5)"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(mf.x, mf.y, mf.r, 0, Math.PI*2); ctx.stroke();
+    text("🧲", mf.x, mf.y-10, 26, "#e9d5ff");
+  }
+  // Vijanden
+  for (const e of G.enemies){
+    const hop = Math.abs(Math.sin(e.anim*5.2)) * (e.kind==="elite" ? 7 : 9);
+    if (e.kind==="elite"){
+      // Gouden aura met pulserende ringen en vonken.
+      const pulse = 1 + Math.sin(performance.now()/180)*0.08;
+      const glow = ctx.createRadialGradient(e.x,e.y,8,e.x,e.y,e.r*2.3*pulse);
+      glow.addColorStop(0,"rgba(250,204,21,0.42)");
+      glow.addColorStop(0.6,"rgba(168,85,247,0.20)");
+      glow.addColorStop(1,"rgba(168,85,247,0)");
+      ctx.fillStyle = glow;
+      ctx.beginPath(); ctx.arc(e.x,e.y,e.r*2.3*pulse,0,Math.PI*2); ctx.fill();
+      ctx.strokeStyle = "rgba(250,204,21,0.75)"; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(e.x,e.y,e.r*1.55*pulse,0,Math.PI*2); ctx.stroke();
+      for (let i=0;i<6;i++){
+        const a = performance.now()/420 + i*Math.PI/3;
+        ctx.fillStyle = i%2 ? "#facc15" : "#c084fc";
+        ctx.fillRect(e.x+Math.cos(a)*e.r*1.7-2, e.y+Math.sin(a)*e.r*1.25-2, 4, 4);
+      }
+    }
+    // Hop met squash & stretch: uitrekken in de lucht, plat bij landing.
+    const hopPhase = Math.sin(e.anim*5.2);
+    const squash = e.stun>0 ? 0 : (hopPhase > 0.85 ? 0.14 : -hopPhase*0.07);
+    // Knipperen: kort de ogen dicht, elk monster op eigen ritme.
+    const blink = ((performance.now()/1000 + (e.blinkSeed||0)) % 3.4) < 0.12;
+    drawSprite(e.kind, e.x, e.y, e.r*3.0*(e.scale||1), e.flip, e.flash>0,
+               e.anim, e.stun<=0, hop,
+               { blink, shiny:!!e.shiny, squash,
+                 tilt:e.flash>0 ? (e.flip?0.12:-0.12) : 0 });
+    if (e.shiny){ // sprankels zodat je de shiny herkent
+      const tw = performance.now()/160 + (e.blinkSeed||0)*7;
+      ctx.fillStyle = "#fde047";
+      for (let i=0;i<3;i++){
+        const a = tw + i*2.1;
+        const sx2 = e.x + Math.cos(a)*e.r*1.25, sy2 = e.y - hop + Math.sin(a)*e.r*0.8;
+        ctx.fillRect(sx2-1.5, sy2-5, 3, 10);
+        ctx.fillRect(sx2-5, sy2-1.5, 10, 3);
+      }
+    }
+    if (e.frozen > 0){
+      ctx.fillStyle = "rgba(125,211,252,0.38)";
+      ctx.beginPath(); ctx.arc(e.x, e.y-hop, e.r*1.25, 0, Math.PI*2); ctx.fill();
+      ctx.strokeStyle = "rgba(224,242,254,0.9)"; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.arc(e.x, e.y-hop, e.r*1.25, 0, Math.PI*2); ctx.stroke();
+      text("❄", e.x, e.y-e.r-16-hop, 16, "#e0f2fe");
+    } else if (e.stun > 0){
+      text("💫", e.x, e.y-e.r-14-hop, 16, "#fde047");
+    }
+    if (e.variantColor && !e.shiny){ // zone-variant-ring
+      ctx.strokeStyle = e.variantColor; ctx.lineWidth = 2.5;
+      ctx.globalAlpha = 0.75;
+      ctx.beginPath(); ctx.ellipse(e.x, e.y+12, e.r*1.05, e.r*0.42, 0, 0, Math.PI*2);
+      ctx.stroke(); ctx.globalAlpha = 1;
+    }
+    if (e.kind==="elite" || e.boss){
+      text((e.boss ? "👑 " : "⭐ ") + (e.bossName || ENEMIES.elite.name),
+           e.x, e.y-e.r-30-hop, 16, "#facc15");
+      bar(e.x-40, e.y-e.r-24-hop, 80, 8, e.hp/e.maxHP, "#facc15");
+    } else {
+      if (e.variantName && e.hp < e.maxHP)
+        text(e.variantName, e.x, e.y-e.r-18-hop, 12, e.variantColor || "#fff");
+      if (e.hp < e.maxHP) bar(e.x-16, e.y-e.r-12-hop, 32, 4, e.hp/e.maxHP, "#4ade80");
+    }
+  }
+  // Dood-animaties: monster krimpt weg en lost op in sterretjes.
+  for (const dth of G.deaths){
+    const f = dth.t/dth.life;
+    drawSprite(dth.kind, dth.x, dth.y - f*26, dth.r*3.0*dth.scale*(1-f*0.55),
+               dth.flip, false, 0, false, f*20,
+               { shiny:dth.shiny, alpha:1-f, squash:f*0.3, tilt:f*0.5*(dth.flip?-1:1) });
+    ctx.fillStyle = "#fde047";
+    for (let i=0;i<5;i++){
+      const a = i*1.26 + dth.t*7, rr = 14 + f*44;
+      const sx2 = dth.x + Math.cos(a)*rr, sy2 = dth.y - f*30 + Math.sin(a)*rr*0.55;
+      ctx.globalAlpha = 1-f;
+      ctx.fillRect(sx2-1.5, sy2-5, 3, 10);
+      ctx.fillRect(sx2-5, sy2-1.5, 10, 3);
+    }
+    ctx.globalAlpha = 1;
+  }
+  // Bliksem (kettingkogels) en railgun-stralen
+  for (const b of G.bolts){
+    if (b.rail){
+      ctx.globalAlpha = Math.max(0, 1 - b.t/0.22);
+      ctx.strokeStyle="#22d3ee"; ctx.lineWidth=7;
+      ctx.beginPath(); ctx.moveTo(b.x1,b.y1); ctx.lineTo(b.x2,b.y2); ctx.stroke();
+      ctx.strokeStyle="#ffffff"; ctx.lineWidth=2.5;
+      ctx.beginPath(); ctx.moveTo(b.x1,b.y1); ctx.lineTo(b.x2,b.y2); ctx.stroke();
+      ctx.globalAlpha = 1;
+    } else {
+      ctx.strokeStyle="#a5f3fc"; ctx.lineWidth=3;
+      ctx.beginPath(); ctx.moveTo(b.x1,b.y1);
+      const mx=(b.x1+b.x2)/2+(Math.random()-0.5)*40, my=(b.y1+b.y2)/2+(Math.random()-0.5)*40;
+      ctx.lineTo(mx,my); ctx.lineTo(b.x2,b.y2); ctx.stroke();
+    }
+  }
+  // Explosieringen
+  for (const r of G.rings){
+    ctx.globalAlpha = Math.max(0, 0.8 - r.t*2.2);
+    ctx.strokeStyle = r.color; ctx.lineWidth = 6;
+    ctx.beginPath(); ctx.arc(r.x, r.y, r.r, 0, Math.PI*2); ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+  // Vliegende handgranaten: schaduw + doelring op de grond, granaat
+  // in een boog erboven (groen bolletje met pin, cluster = kleiner).
+  for (const gr of G.grenades){
+    drawShadow(gr.x, gr.ty + (gr.y - (gr.sy+(gr.ty-gr.sy)*Math.min(1,gr.t/gr.dur)))*0 + 8, gr.cluster?16:24);
+    ctx.strokeStyle = "rgba(255,176,32,0.75)"; ctx.lineWidth = 2.5;
+    ctx.setLineDash([6,5]);
+    ctx.beginPath(); ctx.arc(gr.tx, gr.ty, gr.cluster?34:52, 0, Math.PI*2); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.save(); ctx.translate(gr.x, gr.y); ctx.rotate(gr.t*9);
+    const gr2 = gr.cluster ? 7 : 10;
+    ctx.fillStyle = gr.stats.freeze ? "#38bdf8" : "#4d7c0f";
+    ctx.beginPath(); ctx.arc(0, 0, gr2, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = gr.stats.freeze ? "#bae6fd" : "#84cc16";
+    ctx.fillRect(-gr2, -2.5, gr2*2, 5);
+    ctx.fillStyle = "#374151"; ctx.fillRect(-2, -gr2-5, 4, 6);
+    ctx.strokeStyle = "#d1d5db"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(5, -gr2-6, 4, 0, Math.PI*2); ctx.stroke();
+    ctx.restore();
+  }
+  // Projectielen tekenen: tracers, raketten en plasma-bollen
+  for (const pr of G.projectiles){
+    if (pr.weaponId === "raketwerper"){
+      ctx.save(); ctx.translate(pr.x,pr.y);
+      ctx.rotate(Math.atan2(pr.vy,pr.vx));
+      ctx.fillStyle="#e8ecf4"; ctx.fillRect(-8,-3,14,6);
+      ctx.fillStyle="#b91c1c"; ctx.fillRect(6,-3,5,6);
+      ctx.fillStyle="#ff7b1c"; ctx.fillRect(-13,-2,5,4);
+      ctx.restore();
+      if (Math.random()<0.7) burst(pr.x, pr.y, "#9ca3af", 1, 30);
+    } else if (pr.weaponId === "plasma"){
+      ctx.fillStyle="#e879f9"; ctx.beginPath(); ctx.arc(pr.x,pr.y,8,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle="#fdf4ff"; ctx.beginPath(); ctx.arc(pr.x,pr.y,4,0,Math.PI*2); ctx.fill();
+    } else {
+      ctx.strokeStyle = pr.color; ctx.lineWidth = pr.weaponId==="sniper" ? 3.5 : 2.5;
+      ctx.beginPath();
+      ctx.moveTo(pr.x - pr.vx*0.03, pr.y - pr.vy*0.03);
+      ctx.lineTo(pr.x, pr.y); ctx.stroke();
+      ctx.fillStyle="#fff"; ctx.fillRect(pr.x-1.5, pr.y-1.5, 3, 3);
+    }
+  }
+  // Trainer met outfit en wapen (v2.5: groter, gedetailleerder,
+  // loopanimatie, richtarm naar het doel, terugslag bij schieten).
+  const recoil = G.muzzle > 0 ? 2.5 : 0;
+  const px2 = p.x - Math.cos(G.aimAngle)*recoil;
+  const py2 = p.y - Math.sin(G.aimAngle)*recoil*0.5;
+  if (G.levelGlow > 0){ // gouden level-up-gloed
+    const lf = Math.min(1, G.levelGlow/1.2);
+    const glow2 = ctx.createRadialGradient(px2,py2,6,px2,py2,86);
+    glow2.addColorStop(0,"rgba(253,224,71,"+(0.5*lf)+")");
+    glow2.addColorStop(1,"rgba(253,224,71,0)");
+    ctx.fillStyle = glow2;
+    ctx.beginPath(); ctx.arc(px2,py2,86,0,Math.PI*2); ctx.fill();
+    ctx.strokeStyle = "rgba(253,224,71,"+(0.8*lf)+")"; ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.ellipse(px2, py2+44, 34+(1-lf)*30, 11+(1-lf)*9, 0, 0, Math.PI*2);
+    ctx.stroke();
+  }
+  drawOutfit(p, px2, py2);
+  const pBlink = ((performance.now()/1000) % 3.8) < 0.12;
+  const pFlash = p.hurt > 0 && Math.floor(performance.now()/70) % 2 === 0;
+  drawSprite(G.cls, px2, py2, 72, p.flip, pFlash, p.anim, p.moving, 0,
+             { blink:pBlink });
+  drawClothingOver(p, px2, py2);
+  // Arm: gericht op het doel, of omhoog in de gooi-pose.
+  const handX = px2 + Math.cos(G.aimAngle)*20;
+  const handY = py2 + 8 + Math.sin(G.aimAngle)*11;
+  const throwArm = G.throwPose > 0;
+  const armX = throwArm ? px2 + (p.flip?-16:16) : handX;
+  const armY = throwArm ? py2 - 34 : handY;
+  ctx.strokeStyle = SPRITES[G.cls].pal.J; ctx.lineWidth = 9; ctx.lineCap = "round";
+  ctx.beginPath(); ctx.moveTo(px2 + (p.flip?-8:8), py2 - 2);
+  ctx.lineTo(armX, armY); ctx.stroke();
+  ctx.fillStyle = SPRITES[G.cls].pal.S;
+  ctx.beginPath(); ctx.arc(armX, armY, 5, 0, Math.PI*2); ctx.fill();
+  if (G.clothing.handen){ // handschoen aan de hand
+    ctx.fillStyle = G.clothing.handen.rarity.color;
+    ctx.beginPath(); ctx.arc(armX, armY, 6.5, 0, Math.PI*2); ctx.fill();
+  }
+  if (!throwArm) drawWeapon(G.weapon, handX, handY, G.aimAngle);
+  if (G.muzzle > 0 && !throwArm){
+    const mx = px2 + Math.cos(G.aimAngle)*48, my = py2 + 8 + Math.sin(G.aimAngle)*17;
+    ctx.fillStyle="#ffd94a";
+    ctx.save(); ctx.translate(mx,my); ctx.rotate(G.aimAngle);
+    ctx.beginPath();
+    ctx.moveTo(0,-6); ctx.lineTo(16,0); ctx.lineTo(0,6); ctx.lineTo(4,0);
+    ctx.closePath(); ctx.fill(); ctx.restore();
+  }
+  // Deeltjes
+  for (const pt of G.particles){
+    ctx.globalAlpha = 1 - pt.t/pt.life; ctx.fillStyle = pt.color;
+    ctx.fillRect(pt.x-pt.size/2, pt.y-pt.size/2, pt.size, pt.size);
+  }
+  ctx.globalAlpha = 1;
+  for (const it of decor) if (it.y > G.player.y) drawDecorItem(it);
+  if (G.flash > 0){
+    ctx.fillStyle = "rgba(255,200,80," + (G.flash*0.5) + ")";
+    ctx.fillRect(G.cam.x, G.cam.y, ARENA_W, ARENA_H);
+  }
+  ctx.restore();
+  drawWeatherAndDayNight();
+  drawVignette();
+  drawHUD();
+  drawEliteArrow();
+  drawInteractPrompt();
+  if (G.mapOpen) drawBigMap();
+  // Toasts als RPG-paneeltjes met gekleurde rand
+  G.toasts.forEach((t,i)=>{
+    const size = t.big?25:18;
+    ctx.font = "bold " + size + "px monospace";
+    const w = Math.min(ARENA_W-40, ctx.measureText(t.text).width + 44);
+    const x = ARENA_W/2 - w/2, y = 92 + i*44;
+    ctx.globalAlpha = Math.min(1, (t.life-t.t)/0.5, t.t/0.12+0.2);
+    panel(x, y, w, 36, t.color);
+    text(t.text, ARENA_W/2, y+25, size, t.color);
+    ctx.globalAlpha = 1;
+  });
+  // Rode rand bij weinig HP
+  if (G.stats.hp / G.stats.maxHP < 0.3 && state==="playing"){
+    ctx.strokeStyle = "rgba(255,0,0," + (0.4+0.3*Math.sin(performance.now()/150)) + ")";
+    ctx.lineWidth = 10; ctx.strokeRect(5,5,ARENA_W-10,ARENA_H-10);
+  }
+}
+
+// Kleding zichtbaar op de trainer (v2.5, passend op de 72x90-sprite):
+// cape/rugzak achter, vest/schoenen/hoofd erover. Handschoen tekent
+// drawGame aan de arm. Oranje cape wappert met vonken, kroon glinstert.
+function drawOutfit(p, x, y){
+  const extra = G.clothing.extra;
+  if (!extra) return;
+  const c = extra.rarity.color;
+  if (extra.tier >= 3){ // cape met wapper-animatie
+    const t = performance.now()/170;
+    const dir = p.flip ? 1 : -1;
+    const sway1 = Math.sin(t)*5, sway2 = Math.sin(t+1.1)*8;
+    ctx.fillStyle = shade(c, 0.72); ctx.globalAlpha = 0.92;
+    ctx.beginPath();
+    ctx.moveTo(x - dir*4, y-20);
+    ctx.quadraticCurveTo(x + dir*34, y+2+sway1, x + dir*40, y+36+sway2);
+    ctx.quadraticCurveTo(x + dir*18, y+30+sway1, x + dir*6, y+40);
+    ctx.quadraticCurveTo(x - dir*2, y+8, x - dir*4, y-20);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = c; ctx.globalAlpha = 0.55;
+    ctx.beginPath();
+    ctx.moveTo(x - dir*4, y-20);
+    ctx.quadraticCurveTo(x + dir*22, y+sway1, x + dir*26, y+30+sway2);
+    ctx.quadraticCurveTo(x + dir*8, y+24, x - dir*2, y-6);
+    ctx.closePath(); ctx.fill(); ctx.globalAlpha = 1;
+  } else { // rugzak met klep en vak
+    const bx = x + (p.flip ? 13 : -31);
+    ctx.fillStyle = shade(c, 0.75);
+    ctx.fillRect(bx, y-18, 18, 32);
+    ctx.fillStyle = c;
+    ctx.fillRect(bx+2, y-16, 14, 12);
+    ctx.fillStyle = "#374151";
+    ctx.fillRect(bx+4, y-2, 10, 10);
+    ctx.fillStyle = "#facc15";
+    ctx.fillRect(bx+7, y-8, 4, 5);
+  }
+}
+function drawClothingOver(p, x, y){
+  const cl = G.clothing;
+  if (cl.romp){ // vest/pantser over de romp
+    const c = cl.romp.rarity.color;
+    ctx.fillStyle = shade(c, 0.8);
+    ctx.fillRect(x-17, y-8, 34, 26);
+    ctx.fillStyle = c;
+    ctx.fillRect(x-17, y-8, 34, 7);
+    ctx.fillStyle = "#1f2937";
+    ctx.fillRect(x-17, y+4, 34, 4);
+    ctx.fillRect(x-2.5, y-8, 5, 26);
+    ctx.fillStyle = "#facc15";
+    ctx.fillRect(x-4, y+3, 8, 6);
+  }
+  if (cl.voeten){ // schoenen/laarzen
+    const c = cl.voeten.rarity.color;
+    ctx.fillStyle = shade(c, 0.75);
+    ctx.fillRect(x-19, y+37, 16, 8);
+    ctx.fillRect(x+3, y+37, 16, 8);
+    ctx.fillStyle = c;
+    ctx.fillRect(x-19, y+37, 16, 3.5);
+    ctx.fillRect(x+3, y+37, 16, 3.5);
+  }
+  if (cl.hoofd){ // pet/helm/kroon over het hoofd
+    const c = cl.hoofd.rarity.color;
+    if (cl.hoofd.tier === 5){ // gouden kroon met glinstering
+      ctx.fillStyle = shade(c, 0.8);
+      ctx.fillRect(x-18, y-52, 36, 12);
+      ctx.fillStyle = c;
+      ctx.fillRect(x-18, y-62, 8, 12); ctx.fillRect(x-4, y-65, 8, 15);
+      ctx.fillRect(x+10, y-62, 8, 12);
+      ctx.fillStyle = "#e3352c";
+      ctx.beginPath(); ctx.arc(x, y-46, 4, 0, Math.PI*2); ctx.fill();
+      ctx.fillStyle = "#22d3ee";
+      ctx.beginPath(); ctx.arc(x-11, y-46, 3, 0, Math.PI*2); ctx.fill();
+      ctx.beginPath(); ctx.arc(x+11, y-46, 3, 0, Math.PI*2); ctx.fill();
+      const tw = (performance.now()/700) % 1;
+      if (tw < 0.35){ // glinster-sterretje
+        const gx = x+14, gy = y-64, gs = 4 + Math.sin(tw/0.35*Math.PI)*5;
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(gx-1.5, gy-gs, 3, gs*2);
+        ctx.fillRect(gx-gs, gy-1.5, gs*2, 3);
+      }
+    } else {
+      ctx.fillStyle = shade(c, 0.8);
+      ctx.fillRect(x-18, y-48, 36, 14);
+      ctx.fillStyle = c;
+      ctx.fillRect(x-18, y-48, 36, 6);
+      if (cl.hoofd.tier <= 1) // klep in kijkrichting
+        ctx.fillRect(x + (p.flip ? -34 : 14), y-37, 20, 5);
+      else { // helm-zijkanten
+        ctx.fillRect(x-18, y-34, 6, 14);
+        ctx.fillRect(x+12, y-34, 6, 14);
+      }
+      if (cl.hoofd.tier === 4){ // nachtkijker-lenzen
+        ctx.fillStyle = "#164e63";
+        ctx.fillRect(x-13, y-33, 11, 8); ctx.fillRect(x+2, y-33, 11, 8);
+        ctx.fillStyle = "#22d3ee";
+        ctx.fillRect(x-11, y-31, 7, 4); ctx.fillRect(x+4, y-31, 7, 4);
+      }
+    }
+  }
+}
+function drawHUD(){
+  const s = G.stats;
+  drawMinimap();
+  panel(10, 8, 286, 56, "#2dd4bf");
+  bar(20, 16, 266, 19, s.hp/s.maxHP, "#ee3333");
+  text(Math.ceil(s.hp)+" / "+Math.round(s.maxHP)+" HP", 153, 31, 14, "#fff");
+  bar(20, 41, 266, 13, G.xp/xpNeeded(G.level), "#4ade80");
+  text("⭐ Level "+G.level+"  ("+CLASSES[G.cls].name+"-trainer)", 153, 52, 12, "#dcfce7");
+  panel(ARENA_W/2-72, 8, 144, 46, "#e3352c");
+  text(fmtTime(G.time), ARENA_W/2, 40, 28, "#ffe9a8");
+  panel(ARENA_W-306, 8, 296, 76, "#2dd4bf");
+  text("Kills: "+G.kills+"   Goud: "+G.gold, ARENA_W-24, 30, 17, "#ffd94a", "right");
+  const weapon = weaponById(G.weapon);
+  const eff = effectiveWeapon(G.cls, weapon, s);
+  text("🔫 "+weapon.name+"  •  "+Math.round(eff.dps)+" DPS",
+       ARENA_W-24, 54, 15, RARITIES[weapon.tier].color, "right");
+  text(Math.round(eff.damage*10)/10+" schade x"+eff.pellets+"  •  "+
+       (Math.round(eff.fireRate*10)/10)+"/s"+(G.crit>0?"  •  "+Math.round(G.crit*100)+"% kritiek":""),
+       ARENA_W-24, 74, 12, "#aab", "right");
+  if (weapon.spinup && G.spin > 0.02)
+    bar(ARENA_W-184, 88, 160, 7, G.spin, "#ffb020");
+  if (G.combo >= 5) text("⭐ Combo "+G.combo+"x", ARENA_W/2, 78, 18, "#ffb020");
+  // Outfit-icoontjes linksonder (leeg slot = grijs vakje)
+  CLOTHING_SLOTS.forEach((slot,i)=>{
+    const item = G.clothing[slot], x = 16 + i*46, y = ARENA_H-52;
+    ctx.fillStyle = "rgba(10,14,28,0.75)"; ctx.fillRect(x, y, 40, 40);
+    ctx.strokeStyle = item ? item.rarity.color : "#3b4a7a"; ctx.lineWidth = 2;
+    ctx.strokeRect(x+1, y+1, 38, 38);
+    text(CLOTHING[slot].icon, x+20, y+27, 19, "#fff");
+    if (!item){ ctx.globalAlpha=0.55; ctx.fillStyle="#0b0e1a"; ctx.fillRect(x,y,40,40); ctx.globalAlpha=1; }
+  });
+  // Handgranaat: cooldown-balk + aantal + niveau, rechtsonder.
+  {
+    const gst = grenadeStats(G.grenade, grenadeDmgScale());
+    const ready = G.grenade.timer <= 0;
+    const gx = ARENA_W-252, gy = ARENA_H-64;
+    panel(gx, gy, 242, 54, ready ? "#ffb020" : "#2dd4bf");
+    text("💣 x"+gst.count, gx+14, gy+24, 19, ready ? "#ffd94a" : "#cbd5e1", "left");
+    text(ready ? (inputMode==="controller" ? "RB = gooien!" : "G = gooien!")
+               : (Math.round(G.grenade.timer*10)/10)+"s",
+         gx+228, gy+24, 15, ready ? "#ffd94a" : "#94a3b8", "right");
+    bar(gx+14, gy+34, 214, 10, 1 - G.grenade.timer/gst.cooldown,
+        ready ? "#ffb020" : "#38bdf8");
+    if (ready && Math.sin(performance.now()/160) > 0.4){
+      ctx.strokeStyle = "rgba(255,217,74,0.9)"; ctx.lineWidth = 3;
+      ctx.strokeRect(gx-3, gy-3, 248, 60);
+    }
+  }
+  if (muted) text("🔇 M = geluid aan", ARENA_W-16, ARENA_H-74, 13, "#889", "right");
+  if (inputMode === "controller")
+    text("🎮 Menu = pauze", ARENA_W-16, ARENA_H-74, 13, "#889", "right");
+}
+function overlay(lines){
+  ctx.fillStyle = "rgba(5,8,20,0.62)"; ctx.fillRect(0,0,ARENA_W,ARENA_H);
+  const totalH = lines.reduce((a,l)=>a+l[1]+14, 0);
+  const w = Math.min(ARENA_W-60, 980);
+  panel(ARENA_W/2-w/2, ARENA_H/2-totalH/2-22, w, totalH+36, "#e3352c");
+  let y = ARENA_H/2 - totalH/2 + 8;
+  for (const [str,size,color] of lines){ y += size; text(str, ARENA_W/2, y, size, color); y += 14; }
+}
+function promptLine(context){
+  if (inputMode === "controller"){
+    if (context==="menu") return "◀ ▶ klasse kiezen   •   A = starten   •   X/Y/B = direct";
+    if (context==="levelup") return "◀ ▶ kiezen   •   A = bevestigen   •   X/Y/B = direct";
+    if (context==="pause") return "Menu of B = verder spelen   •   Select = opnieuw";
+    if (context==="gameover") return "◀ ▶ kiezen   •   A = bevestigen   •   B = menu";
+  }
+  if (context==="menu") return "◀ ▶ of 1/2/3 = klasse kiezen   •   Enter/Spatie/klik = starten";
+  if (context==="levelup") return "◀ ▶ kiezen, Enter bevestigen — of direct met 1, 2, 3";
+  if (context==="pause") return "P of Esc = verder spelen";
+  if (context==="gameover") return "◀ ▶ kiezen, Enter bevestigen — of R = opnieuw";
+  return "";
+}
+// Kaartgeometrie gedeeld door tekenen én muis/trackpad-hit-test.
+function menuCardRect(i){
+  const cx = ARENA_W/2 + (i-1)*248;
+  return { x:cx-104, y:132, w:208, h:164, cx };
+}
+function levelCardRect(i){
+  return { x:ARENA_W/2 + (i-1)*330 - 152, y:238, w:304, h:252 };
+}
+function drawSelectionArrow(r){
+  // Stuiterende pijltjes links/rechts van de geselecteerde kaart.
+  const bob = Math.sin(performance.now()/180)*4, cy = r.y + r.h/2;
+  ctx.fillStyle = "#ffd94a";
+  ctx.strokeStyle = "rgba(0,0,0,0.55)"; ctx.lineWidth = 2;
+  ctx.beginPath(); // ◀
+  ctx.moveTo(r.x-26-bob, cy); ctx.lineTo(r.x-8-bob, cy-14); ctx.lineTo(r.x-8-bob, cy+14);
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); // ▶
+  ctx.moveTo(r.x+r.w+26+bob, cy); ctx.lineTo(r.x+r.w+8+bob, cy-14); ctx.lineTo(r.x+r.w+8+bob, cy+14);
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+}
+function drawMenu(){
+  drawArena();
+  drawVignette();
+  text("FOREVER LOOT", ARENA_W/2, 68, 60, "#e3352c");
+  text("v3.0 Open Wereld + Dungeons — verken 9 zones, vind 6 dungeons! 🗺️",
+       ARENA_W/2, 106, 20, "#14532d");
+  // Klassekaarten met geanimeerde voorbeeld-figuurtjes
+  CLASS_ORDER.forEach((cls,i)=>{
+    const r = menuCardRect(i), cx = r.cx, sel = cls===selectedClass;
+    const grow = sel ? 7 : 0; // geselecteerde kaart iets groter
+    panel(r.x-grow, r.y-grow, r.w+grow*2, r.h+grow*2, sel ? "#ffd94a" : "#0e7490");
+    if (sel){
+      ctx.strokeStyle = "rgba(255,217,74,"+(0.65+0.35*Math.sin(performance.now()/200))+")";
+      ctx.lineWidth = 4; ctx.strokeRect(r.x-grow-4, r.y-grow-4, r.w+grow*2+8, r.h+grow*2+8);
+      drawSelectionArrow({ x:r.x-grow, y:r.y-grow, w:r.w+grow*2, h:r.h+grow*2 });
+    }
+    drawSprite(cls, cx, 198, sel ? 102 : 92, false, false, performance.now()/1000 + i*0.4, true);
+    text((inputMode==="controller" ? ["X","Y","B"][i] : String(i+1))+"  "+CLASSES[cls].name,
+         cx, 278, 20, sel ? "#ffd94a" : "#dde");
+  });
+  panel(110, 316, ARENA_W-220, 368, "#e3352c");
+  let y = 352;
+  CLASS_ORDER.forEach((cls)=>{
+    const c = CLASSES[cls], sel = cls===selectedClass;
+    const rec = highscore(cls);
+    text((sel?"▶ ":"  ")+c.name+" — "+c.desc, ARENA_W/2, y, 19, sel?"#ffd94a":"#dde");
+    y += 24;
+    text("HP "+c.maxHP+"  schade "+c.damage+"  "+c.fireRate+"/s  snelheid "+c.moveSpeed+
+      (rec ? "   record: "+fmtTime(rec.time)+", "+rec.kills+" kills, lvl "+rec.level : ""),
+      ARENA_W/2, y, 14, "#99a");
+    y += 34;
+  });
+  y += 6;
+  text(promptLine("menu"), ARENA_W/2, y, 18, "#fff"); y += 30;
+  text(inputMode==="controller" ? "Linker stick of D-pad bewegen, aanvallen gaat automatisch"
+                                : "WASD/pijltjes bewegen, aanvallen gaat automatisch",
+       ARENA_W/2, y, 15, "#aab"); y += 27;
+  text("🗺️ Loop de wereld in: bos, woestijn, sneeuw, vulkaan… verder = gevaarlijker + betere loot",
+       ARENA_W/2, y, 15, "#ffd94a"); y += 27;
+  text(inputMode==="controller"
+        ? "💣 Handgranaat gooit automatisch naar groepen — RB/RT gooit direct!"
+        : "💣 Handgranaat gooit automatisch naar groepen — G gooit direct!",
+       ARENA_W/2, y, 15, "#ffb020"); y += 27;
+  text("🏰 Dungeons in de wereld: golven + mini-baas + schat  •  ⭐ Glorimax elke minuut",
+       ARENA_W/2, y, 15, "#bbf7d0"); y += 27;
+  text(inputMode==="controller" ? "Menu pauze  •  Y kaart  •  A dungeon betreden  •  Select opnieuw"
+                                : "P pauze  •  Tab kaart  •  E dungeon betreden  •  R opnieuw  •  M geluid",
+       ARENA_W/2, y, 15, "#aab");
+}
+function drawLevelUp(){
+  drawGame();
+  ctx.fillStyle = "rgba(5,8,20,0.62)"; ctx.fillRect(0,0,ARENA_W,ARENA_H);
+  text("LEVEL "+G.level+"!", ARENA_W/2, 150, 48, "#38bdf8");
+  text("Kies een upgrade — "+promptLine("levelup"), ARENA_W/2, 190, 20, "#fff");
+  G.choices.forEach((u,i)=>{
+    const r = levelCardRect(i), sel = i===selectedChoice;
+    const grow = sel ? 8 : 0;
+    const x = r.x-grow, y = r.y-grow, w = r.w+grow*2, h = r.h+grow*2;
+    const tier = u.id==="wapen" ? u.weapon.tier :
+                 u.id==="kleding" ? u.clothing.tier : null;
+    const cardBorder = u.id==="granaat" ? "#ffb020" : null;
+    panel(x, y, w, h, sel ? "#ffd94a" : (cardBorder || (tier===null ? "#2dd4bf" : RARITIES[tier].color)));
+    if (sel){
+      ctx.strokeStyle = "rgba(255,217,74,"+(0.65+0.35*Math.sin(performance.now()/200))+")";
+      ctx.lineWidth = 4; ctx.strokeRect(x-4, y-4, w+8, h+8);
+      drawSelectionArrow({ x, y, w, h });
+    }
+    const key = inputMode==="controller" ? ["X","Y","B"][i] : String(i+1);
+    ctx.fillStyle = "#ffd94a";
+    ctx.beginPath(); ctx.arc(x+w/2, y+40, 22, 0, Math.PI*2); ctx.fill();
+    ctx.strokeStyle = "#8a6d2f"; ctx.lineWidth = 3; ctx.stroke();
+    text(key, x+w/2, y+48, 22, "#231a04");
+    const title = upgradeTitle(u, G.cls);
+    // Titel over maximaal 4 regels breken op woordgrenzen.
+    const words = title.split(" "), lines = [];
+    let line = "";
+    for (const word of words){
+      if ((line+" "+word).trim().length > 24 && line){ lines.push(line); line = word; }
+      else line = (line+" "+word).trim();
+    }
+    if (line) lines.push(line);
+    lines.slice(0,4).forEach((l,j)=>
+      text(l, x+w/2, y+112+j*28, 19, u.id==="granaat" ? "#ffb020" : (tier===null ? "#ffe9a8" : RARITIES[tier].color)));
+    if (tier!==null)
+      text(RARITIES[tier].name, x+w/2, y+h-20, 16, RARITIES[tier].color);
+    if (u.id==="granaat"){
+      const cur = G.grenade[u.grenade.id]||0;
+      text("💣 niveau "+cur+" → "+(cur+1)+" / "+u.grenade.max, x+w/2, y+h-20, 16, "#ffb020");
+    }
+  });
+}
+function drawGameOver(){
+  drawGame();
+  const lines = [
+    ["GAME OVER", 48, "#ff4444"],
+    [CLASSES[G.cls].name+" overleefde "+fmtTime(G.time), 22, "#fff"],
+    ["Kills: "+G.kills+"   Level: "+G.level+"   Goud: "+G.gold, 20, "#ffd94a"],
+    ["Beste combo: "+G.bestCombo+"x", 18, "#ffb020"],
+    ["🗺️ Zones: "+G.visitedZones.length+"/9  •  Dungeons: "+
+     Object.keys(G.dungeonsDone).length+"/"+DUNGEONS.length+
+     "  •  Gelopen: "+Math.round(G.distanceWalked/50)+" m", 17, "#7dd3fc"],
+  ];
+  lines.push(["Beste wapen: 🔫 "+weaponById(G.bestWeapon).name, 18, RARITIES[weaponById(G.bestWeapon).tier].color]);
+  if (G.bestLoot) lines.push(["Beste loot: "+itemSummary(G.bestLoot), 18, G.bestLoot.rarity.color]);
+  if (G.newRecord) lines.push(["★ NIEUW RECORD! ★", 26, "#ffd94a"]);
+  lines.push(["",10,"#fff"]);
+  lines.push([(gameOverSelection===0?"▶ ":"  ")+"Opnieuw spelen"+
+              "      "+(gameOverSelection===1?"▶ ":"  ")+"Andere klasse (menu)",
+              21, "#ffd94a"]);
+  lines.push([promptLine("gameover"), 17, "#fff"]);
+  if (inputMode!=="controller") lines.push(["Esc = andere klasse kiezen", 15, "#aab"]);
+  overlay(lines);
+}
+function draw(){
+  ctx.setTransform(RENDER_SCALE, 0, 0, RENDER_SCALE, 0, 0);
+  if (state==="menu") drawMenu();
+  else if (state==="levelup") drawLevelUp();
+  else if (state==="gameover") drawGameOver();
+  else {
+    drawGame();
+    if (state==="paused"){
+      const lines = [["PAUZE",40,"#fff"],
+        ["🔫 "+weaponById(G.weapon).name+" — "+weaponById(G.weapon).desc, 18, RARITIES[weaponById(G.weapon).tier].color]];
+      for (const slot of CLOTHING_SLOTS){
+        const item = G.clothing[slot];
+        lines.push([CLOTHING[slot].icon+" "+CLOTHING[slot].label+": "+
+          (item ? clothingSummary(item) : "— leeg —"), 16,
+          item ? item.rarity.color : "#778"]);
+      }
+      {
+        const gst = grenadeStats(G.grenade, grenadeDmgScale());
+        const owned = GRENADE_UPGRADES.filter(u=>(G.grenade[u.id]||0)>0)
+          .map(u=>u.title.split(" (")[0]+" x"+G.grenade[u.id]).join(" • ");
+        lines.push(["💣 Handgranaat: "+gst.count+"x, "+Math.round(gst.damage)+
+          " schade, straal "+Math.round(gst.radius)+", elke "+
+          (Math.round(gst.cooldown*10)/10)+"s"+
+          (inputMode==="controller" ? "  (RB/RT = direct gooien)" : "  (G = direct gooien)"),
+          16, "#ffb020"]);
+        if (owned) lines.push([owned, 14, "#fde68a"]);
+      }
+      lines.push(["🗺️ Zones verkend: " + G.visitedZones.length + "/9  •  Dungeons: " +
+        Object.keys(G.dungeonsDone).length + "/" + DUNGEONS.length +
+        "  •  Gelopen: " + Math.round(G.distanceWalked/50) + " m", 16, "#7dd3fc"]);
+      lines.push([promptLine("pause"),18,"#cfe8ff"]);
+      overlay(lines);
+    }
+  }
+}
+
+// ---------- Invoer (toetsenbord + Steam Controller/gamepad) ----------
+function doAction(action){
+  ensureAudio();
+  if (action==="navLeft" || action==="navRight") SFX.uiMove();
+  else if (action==="confirm" || action.startsWith("choice")) SFX.uiConfirm();
+  const navDir = action==="navLeft" ? -1 : action==="navRight" ? 1 : 0;
+  if (state === "menu"){
+    if (navDir) selectedClass =
+      CLASS_ORDER[moveSelection(CLASS_ORDER.indexOf(selectedClass), navDir, CLASS_ORDER.length)];
+    else if (action==="choice1") selectedClass = CLASS_ORDER[0];
+    else if (action==="choice2") selectedClass = CLASS_ORDER[1];
+    else if (action==="choice3") selectedClass = CLASS_ORDER[2];
+    else if (action==="confirm") startRun();
+  } else if (state === "playing"){
+    if (G.mapOpen){
+      if (action==="map" || action==="back" || action==="choice2" ||
+          action==="pause") G.mapOpen = false;
+    }
+    else if (action==="grenade") throwGrenades(true);
+    else if (action==="interact" || action==="confirm") interact();
+    else if (action==="map" || action==="choice2") G.mapOpen = true;
+    else if (action==="pause" || action==="back") state = "paused";
+    else if (action==="restart") startRun();
+  } else if (state === "paused"){
+    if (action==="pause" || action==="back" || action==="confirm") state = "playing";
+    else if (action==="restart") startRun();
+  } else if (state === "levelup"){
+    if (navDir) selectedChoice = moveSelection(selectedChoice, navDir, G.choices.length);
+    else if (action==="confirm") chooseUpgrade(selectedChoice);
+    else if (action==="choice1") chooseUpgrade(0);
+    else if (action==="choice2") chooseUpgrade(1);
+    else if (action==="choice3") chooseUpgrade(2);
+    // "back" (B) bevestigt hier niets: B is directe keuze 3 en de
+    // poll onderdrukt de bijbehorende back-actie op dit scherm.
+  } else if (state === "gameover"){
+    if (navDir) gameOverSelection = moveSelection(gameOverSelection, navDir, 2);
+    else if (action==="confirm"){
+      if (gameOverSelection===1) state = "menu"; else startRun();
+    }
+    else if (action==="restart" || action==="choice2") startRun();
+    else if (action==="back") state = "menu";
+  }
+}
+window.addEventListener("keydown", (ev)=>{
+  ensureAudio();
+  const k = ev.key.toLowerCase();
+  if (["arrowup","arrowdown","arrowleft","arrowright"," ","tab"].includes(k)) ev.preventDefault();
+  keys[k] = true;
+  inputMode = nextInputMode(inputMode, "keyboard");
+  if (k === "m"){ setMuted(!muted); return; }
+  if (k === "g" && state === "playing"){ doAction("grenade"); return; }
+  if (k === "e" && state === "playing"){ doAction("interact"); return; }
+  if (k === "tab" && state === "playing"){ doAction("map"); return; }
+  if ((k==="arrowleft"||k==="arrowright") &&
+      (state==="menu"||state==="levelup"||state==="gameover"))
+    doAction(k==="arrowleft" ? "navLeft" : "navRight");
+  else if (k==="1") doAction("choice1");
+  else if (k==="2") doAction("choice2");
+  else if (k==="3") doAction("choice3");
+  else if (k===" "||k==="enter") doAction("confirm");
+  else if (k==="p") doAction("pause");
+  else if (k==="r") doAction("restart");
+  else if (k==="escape"){
+    if (state==="playing" && G && G.mapOpen) doAction("map");
+    else if (state==="playing") doAction("pause");
+    else doAction("back");
+  }
+});
+window.addEventListener("keyup", (ev)=>{ keys[ev.key.toLowerCase()] = false; });
+window.addEventListener("blur", ()=>{
+  keys = {};
+  if (state === "playing") state = "paused";
+});
+// Muis/trackpad (Steam Controller-trackpad komt als muis binnen):
+// hover = highlight, klik op een kaart = selecteer + bevestig.
+// Verandert de prompt-modus niet, zodat controller-prompts blijven.
+function canvasPoint(ev){
+  const rect = canvas.getBoundingClientRect();
+  if (!rect.width || !rect.height) return null;
+  return { x:(ev.clientX-rect.left)/rect.width*ARENA_W,
+           y:(ev.clientY-rect.top)/rect.height*ARENA_H };
+}
+function cardAt(p){
+  if (!p) return -1;
+  const rects = state==="menu" ? CLASS_ORDER.map((_,i)=>menuCardRect(i)) :
+                state==="levelup" && G ? G.choices.map((_,i)=>levelCardRect(i)) : [];
+  for (let i=0;i<rects.length;i++){
+    const r = rects[i];
+    if (p.x>=r.x && p.x<=r.x+r.w && p.y>=r.y && p.y<=r.y+r.h) return i;
+  }
+  return -1;
+}
+canvas.addEventListener("mousemove", (ev)=>{
+  const i = cardAt(canvasPoint(ev));
+  canvas.style.cursor = i>=0 ? "pointer" : "default";
+  if (i<0) return;
+  if (state==="menu") selectedClass = CLASS_ORDER[i];
+  else if (state==="levelup") selectedChoice = i;
+});
+canvas.addEventListener("click", (ev)=>{
+  ensureAudio();
+  const i = cardAt(canvasPoint(ev));
+  if (state === "menu"){
+    if (i>=0) selectedClass = CLASS_ORDER[i];
+    startRun();
+  } else if (state === "levelup" && i>=0){
+    selectedChoice = i;
+    chooseUpgrade(i);
+  }
+});
+window.addEventListener("gamepadconnected", (ev)=>{
+  padName = (ev.gamepad && ev.gamepad.id) || "controller";
+  inputMode = nextInputMode(inputMode, "gamepad");
+  if (G && state==="playing") toast("🎮 Controller verbonden", "#7dd3fc");
+});
+window.addEventListener("gamepaddisconnected", ()=>{
+  padMove = { x:0, y:0, magnitude:0 };
+  prevPadButtons = [];
+  navRepeat = { dir:0, nextAt:0 };
+  padName = "";
+  if (state === "playing") state = "paused";
+});
+// Elke frame pollen: beweging (analoog) + edge-acties. Trackpads van de
+// Steam Controller komen via Steam Input binnen als stick/muis; daar is
+// geen eigen code voor nodig.
+function pollGamepad(){
+  let pad = null;
+  try {
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    for (const p of pads) if (p && p.connected !== false){ pad = p; break; }
+  } catch(e){ pad = null; }
+  if (!pad){
+    padMove = { x:0, y:0, magnitude:0 };
+    prevPadButtons = [];
+    return;
+  }
+  padMove = gamepadMove(pad);
+  const actions = gamepadActions(pad, prevPadButtons);
+  prevPadButtons = gamepadButtonStates(pad);
+  if (actions.length || padMove.magnitude > 0.3)
+    inputMode = nextInputMode(inputMode, "gamepad");
+  // Keuzeschermen: D-pad/stick links-rechts bladert door de kaarten,
+  // met herhaling bij vasthouden. A bevestigt (via "confirm" hieronder).
+  if (state==="menu" || state==="levelup" || state==="gameover"){
+    const step = selectionNavStep(navRepeat, gamepadNavDirection(pad),
+                                  performance.now());
+    navRepeat = step.nav;
+    if (step.fire){
+      inputMode = nextInputMode(inputMode, "gamepad");
+      doAction(navRepeat.dir < 0 ? "navLeft" : "navRight");
+    }
+  } else navRepeat = { dir:0, nextAt:0 };
+  // B levert choice3 + back tegelijk: in level-up/menu telt alleen de
+  // keuze, anders zou je na het kiezen direct pauzeren.
+  const stateBefore = state;
+  for (const a of actions){
+    if (a === "back" && (stateBefore === "levelup" || stateBefore === "menu")) continue;
+    if (a === "grenade" && stateBefore !== "playing") continue;
+    doAction(a);
+  }
+}
+
+// ---------- Hoofdlus ----------
+let last = performance.now();
+function frame(now){
+  let dt = (now - last)/1000; last = now;
+  dt = Math.min(dt, 1/30);
+  pollGamepad();
+  if (state === "playing" && G && !G.mapOpen) update(dt);
+  draw();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
