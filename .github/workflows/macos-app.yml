@@ -1,0 +1,67 @@
+name: Build Forever Loot macOS app
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/macos-app.yml"
+      - "main.swift"
+      - "GameLogic.swift"
+      - "Info.plist"
+      - "icon.png.b64"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run logic tests
+        run: |
+          set -euo pipefail
+          swiftc GameLogic.swift LogicTests.swift -o logictests
+          ./logictests
+
+      - name: Build app bundle
+        run: |
+          set -euo pipefail
+          APP="ForeverLoot.app"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+          cp Info.plist "$APP/Contents/Info.plist"
+          swiftc -O -target arm64-apple-macos11.0 main.swift GameLogic.swift -o "$APP/Contents/MacOS/ForeverLoot"
+          file "$APP/Contents/MacOS/ForeverLoot"
+
+      - name: Make icon
+        run: |
+          set -euo pipefail
+          base64 -D -i icon.png.b64 -o icon.png
+          mkdir -p AppIcon.iconset
+          for size in 16 32 64 128 256 512; do
+            sips -z $size $size icon.png --out "AppIcon.iconset/icon_${size}x${size}.png" >/dev/null
+            double=$((size * 2))
+            sips -z $double $double icon.png --out "AppIcon.iconset/icon_${size}x${size}@2x.png" >/dev/null
+          done
+          iconutil -c icns AppIcon.iconset -o "ForeverLoot.app/Contents/Resources/AppIcon.icns"
+
+      - name: Sign and package
+        run: |
+          set -euo pipefail
+          codesign --force --deep --sign - ForeverLoot.app
+          codesign --verify --verbose ForeverLoot.app
+          ditto -c -k --keepParent ForeverLoot.app ForeverLoot-1.0.0-macos-arm64.zip
+          shasum -a 256 ForeverLoot-1.0.0-macos-arm64.zip | tee ForeverLoot-1.0.0-macos-arm64.zip.sha256
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release delete v1.0.0 --yes --cleanup-tag || true
+          gh release create v1.0.0 \
+            ForeverLoot-1.0.0-macos-arm64.zip \
+            ForeverLoot-1.0.0-macos-arm64.zip.sha256 \
+            --title "Forever Loot 1.0.0 (macOS, Apple Silicon)" \
+            --notes "8-bit arena-survival: overleef de golven, verzamel XP, goud en loot (oranje is het zeldzaamst!). Besturing: 1/2/3 klasse kiezen (Ridder/Tovenaar/Jager), WASD/pijltjes bewegen, spatie starten, 1/2/3 upgrade kiezen, P pauze, R opnieuw. Eerste keer openen: Systeeminstellingen, Privacy en beveiliging, Open toch."
