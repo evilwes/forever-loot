@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Forever Loot v4.0 — Duistere Editie</title>
+<title>Forever Loot v5.0 — Diepte-editie (2.5D)</title>
 <style>
   html, body { margin:0; padding:0; height:100%; overflow:hidden;
     background:radial-gradient(ellipse at 50% 30%, #2a1218 0%, #120a10 55%, #050308 100%); }
@@ -15,11 +15,15 @@
 <div id="wrap"><canvas id="game" width="1920" height="1080"></canvas></div>
 <script>
 "use strict";
-/* Forever Loot v4.0 "Duistere Editie" — gotische loot-survival voor Wesley
-   (Linux/CachyOS + SteamOS + Mac). Eigen ontwerpen en namen; alleen de
-   sombere sfeer (mist, fakkels, runen, loot-labels, HP-bol) is inspiratie.
-   Alle v3.1-systemen blijven: klassen, wapens, kleding, granaten, dorp,
-   permanente upgrades, missies, kaart, controller en HD-geluid. */
+/* Forever Loot v5.0 "Diepte-editie" — gotische loot-survival voor Wesley
+   (Linux/CachyOS + SteamOS + Mac). Bovenaanzicht met 2.5D-diepte in
+   gewone canvas-2D (geen WebGL/echte 3D-engine): geëxtrudeerde
+   gebouwen/bomen/rotsen, zijvlakken, daken, slagschaduwen, terrein-
+   hoogte, parallax-mist en correcte y-sortering (achter objecten
+   lopen). Wereld 21000x21000. Alle v4.0-systemen blijven: klassen,
+   wapens, kleding, granaten, dorp/NPC's, verhaalquests, missies,
+   permanente upgrades, dungeons/bazen, loot-labels, kaart, controller
+   en HD-geluid. Eigen ontwerpen en namen. */
 
 // ---------- Pure spelregels (testbaar zonder browser) ----------
 // v2.3: logische arena 1280x720 (16:9). Met render-schaal 1.5 is de
@@ -552,27 +556,27 @@ function shinyBonus(kind){
   return { xp: base.xp*3, gold: base.gold*5 };
 }
 
-// ---------- Open wereld (v4.0: 14000x14000, 12 duistere zones) ----------
+// ---------- Open wereld (v5.0: 21000x21000, 12 duistere zones) ----------
 // Zones zijn Voronoi-gebieden rond handgeplaatste centra: vloeiende,
 // organische grenzen i.p.v. een raster. zoneAt = dichtstbijzijnde centrum;
 // de grondkleur mengt bij grenzen (zie groundColorAt). ARENA_W/H blijft
 // de camera-view (1280x720, render 1920x1080). Chunk-rendering + alleen
 // zichtbare chunks/entiteiten tekenen houdt het snel.
-const WORLD_W = 14000, WORLD_H = 14000, ZONE_SIZE = 3500; // ZONE_SIZE: legacy-maat
+const WORLD_W = 21000, WORLD_H = 21000, ZONE_SIZE = 5250; // ZONE_SIZE: legacy-maat
 const WORLD_START = { x: WORLD_W/2, y: WORLD_H/2 };
 const ZONES = [
-  { id:"grafvelden",   name:"Grafvelden",          icon:"🪦", x:2200,  y:2200,  ground:["#3a3f35","#2f332c"], accent:"#a8a29e", decor:"grafsteen", danger:1.25, weather:"mist" },
-  { id:"donkerwoud",   name:"Donker Woud",         icon:"🌲", x:7000,  y:1800,  ground:["#1e2b22","#18231c"], accent:"#4ade80", decor:"dodeboom",  danger:1.20, weather:"regen" },
-  { id:"sneeuwbergen", name:"Besneeuwde Bergen",   icon:"🏔️", x:11800, y:2200,  ground:["#5b6672","#4c565f"], accent:"#bae6fd", decor:"den",       danger:1.35, weather:"sneeuw" },
-  { id:"spinnenwoud",  name:"Spinnenwoud",         icon:"🕸️", x:1800,  y:4300,  ground:["#2b2f26","#22261e"], accent:"#d6d3d1", decor:"spinnenweb",danger:1.30, weather:"mist" },
-  { id:"moeras",       name:"Giftig Moeras",       icon:"🐸", x:1800,  y:7000,  ground:["#2e3a2a","#25301f"], accent:"#84cc16", decor:"moerasboom",danger:1.20, weather:"mist" },
-  { id:"somberdorp",   name:"Somberdorp",          icon:"🏚️", x:7000,  y:7000,  ground:["#3d3830","#332f28"], accent:"#f59e0b", decor:"lantaarn",  danger:1.00, weather:"mist" },
-  { id:"woestijn",     name:"Woestijn der Tombes", icon:"🏜️", x:12200, y:4300,  ground:["#6b5636","#5d4b2e"], accent:"#fbbf24", decor:"tombe",     danger:1.30, weather:"zand" },
-  { id:"kathedraal",   name:"Ruïnes & Kathedraal", icon:"⛪", x:12200, y:7000,  ground:["#3f3d44","#34323a"], accent:"#c084fc", decor:"zuil",      danger:1.40, weather:"mist" },
-  { id:"jungle",       name:"Verdoemde Jungle",    icon:"🌴", x:2200,  y:11800, ground:["#1f3320","#192a1a"], accent:"#22c55e", decor:"jungleboom",danger:1.30, weather:"regen" },
-  { id:"slagveld",     name:"Slagveld",            icon:"⚔️", x:6500,  y:12400, ground:["#44352e","#382c26"], accent:"#ef4444", decor:"slagveld",  danger:1.35, weather:"as" },
-  { id:"asvlakte",     name:"Asvlakte",            icon:"🌫️", x:9800,  y:12400, ground:["#403c3c","#353232"], accent:"#f97316", decor:"asrots",    danger:1.40, weather:"as" },
-  { id:"hellevlakte",  name:"Lava-Hellevlakte",    icon:"🌋", x:12400, y:10400, ground:["#3a2320","#2f1c1a"], accent:"#ff5a1c", decor:"lava",      danger:1.50, weather:"as" },
+  { id:"grafvelden",   name:"Grafvelden",          icon:"🪦", x:3300,  y:3300,  ground:["#3a3f35","#2f332c"], accent:"#a8a29e", decor:"grafsteen", danger:1.25, weather:"mist" },
+  { id:"donkerwoud",   name:"Donker Woud",         icon:"🌲", x:10500,  y:2700,  ground:["#1e2b22","#18231c"], accent:"#4ade80", decor:"dodeboom",  danger:1.20, weather:"regen" },
+  { id:"sneeuwbergen", name:"Besneeuwde Bergen",   icon:"🏔️", x:17700, y:3300,  ground:["#5b6672","#4c565f"], accent:"#bae6fd", decor:"den",       danger:1.35, weather:"sneeuw" },
+  { id:"spinnenwoud",  name:"Spinnenwoud",         icon:"🕸️", x:2700,  y:6450,  ground:["#2b2f26","#22261e"], accent:"#d6d3d1", decor:"spinnenweb",danger:1.30, weather:"mist" },
+  { id:"moeras",       name:"Giftig Moeras",       icon:"🐸", x:2700,  y:10500,  ground:["#2e3a2a","#25301f"], accent:"#84cc16", decor:"moerasboom",danger:1.20, weather:"mist" },
+  { id:"somberdorp",   name:"Somberdorp",          icon:"🏚️", x:10500,  y:10500,  ground:["#3d3830","#332f28"], accent:"#f59e0b", decor:"lantaarn",  danger:1.00, weather:"mist" },
+  { id:"woestijn",     name:"Woestijn der Tombes", icon:"🏜️", x:18300, y:6450,  ground:["#6b5636","#5d4b2e"], accent:"#fbbf24", decor:"tombe",     danger:1.30, weather:"zand" },
+  { id:"kathedraal",   name:"Ruïnes & Kathedraal", icon:"⛪", x:18300, y:10500,  ground:["#3f3d44","#34323a"], accent:"#c084fc", decor:"zuil",      danger:1.40, weather:"mist" },
+  { id:"jungle",       name:"Verdoemde Jungle",    icon:"🌴", x:3300,  y:17700, ground:["#1f3320","#192a1a"], accent:"#22c55e", decor:"jungleboom",danger:1.30, weather:"regen" },
+  { id:"slagveld",     name:"Slagveld",            icon:"⚔️", x:9750,  y:18600, ground:["#44352e","#382c26"], accent:"#ef4444", decor:"slagveld",  danger:1.35, weather:"as" },
+  { id:"asvlakte",     name:"Asvlakte",            icon:"🌫️", x:14700,  y:18600, ground:["#403c3c","#353232"], accent:"#f97316", decor:"asrots",    danger:1.40, weather:"as" },
+  { id:"hellevlakte",  name:"Lava-Hellevlakte",    icon:"🌋", x:18600, y:15600, ground:["#3a2320","#2f1c1a"], accent:"#ff5a1c", decor:"lava",      danger:1.50, weather:"as" },
 ];
 function zoneById(id){ return ZONES.find(z=>z.id===id) || ZONES[5]; }
 // Dichtstbijzijnde + op-een-na-dichtstbijzijnde zone (voor kleur-menging).
@@ -589,11 +593,13 @@ function zoneAt(x, y){ return nearestZones(x, y).zone; }
 function distFromStart(x, y){ return Math.hypot(x - WORLD_START.x, y - WORLD_START.y); }
 // Verder van de start = gevaarlijker (HP/schade), maar betere loot.
 function distanceDifficulty(dist){
-  // Grotere wereld (v4.0): moeilijkheid bouwt over langere afstand op.
-  return 1 + Math.min(0.9, Math.max(0, dist - 900) / 5200);
+  // Grotere wereld (v5.0, 21000): moeilijkheid bouwt over langere
+  // afstand op, zodat de rand (max ~14850 van het dorp) het zwaarst
+  // is maar het midden speelbaar blijft. Cap iets hoger dan v4.0.
+  return 1 + Math.min(0.95, Math.max(0, dist - 1350) / 7000);
 }
 function lootLuckForDistance(dist){
-  return Math.min(0.35, Math.max(0, dist - 900) / 13000);
+  return Math.min(0.38, Math.max(0, dist - 1350) / 17000);
 }
 // Camera volgt de speler, geklemd aan de wereldrand (of dungeonrand).
 function clampCamera(px, py, boundsW, boundsH){
@@ -643,15 +649,29 @@ function chunkRng(cx, cy){
     t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
     return ((t ^ t >>> 14) >>> 0) / 4294967296; };
 }
+// 2.5D-hoogte (px) per decorsoort: stuurt extrusie + slagschaduw.
+const DECOR_HEIGHT = { grafsteen:46, dodeboom:96, jungleboom:104,
+  moerasboom:92, den:88, spinnenweb:64, tombe:58, zuil:74,
+  slagveld:66, asrots:44, rots:52, lantaarn:52, lava:14 };
+function decorHeight(kind, s){ return (DECOR_HEIGHT[kind] || 40) * (s || 1); }
 function chunkDecor(cx, cy){
   const rnd = chunkRng(cx, cy);
   const zone = zoneAt(cx*CHUNK_SIZE + CHUNK_SIZE/2, cy*CHUNK_SIZE + CHUNK_SIZE/2);
   const items = [];
   const n = 3 + Math.floor(rnd() * 4);
   for (let i = 0; i < n; i++){
+    const sc = 0.8 + rnd()*0.55;
     items.push({ x: cx*CHUNK_SIZE + 24 + rnd()*(CHUNK_SIZE-48),
                  y: cy*CHUNK_SIZE + 24 + rnd()*(CHUNK_SIZE-48),
-                 kind: zone.decor, s: 0.8 + rnd()*0.55, v: rnd() });
+                 kind: zone.decor, s: sc, v: rnd(),
+                 h: decorHeight(zone.decor, sc) });
+  }
+  // Extra volume in het landschap: soms een losse rotsformatie.
+  if (rnd() < 0.42){
+    const sc = 0.75 + rnd()*0.8;
+    items.push({ x: cx*CHUNK_SIZE + 30 + rnd()*(CHUNK_SIZE-60),
+                 y: cy*CHUNK_SIZE + 30 + rnd()*(CHUNK_SIZE-60),
+                 kind: "rots", s: sc, v: rnd(), h: decorHeight("rots", sc) });
   }
   return items;
 }
@@ -681,21 +701,21 @@ function zoneVariant(zoneId, kind){
 const DUNGEON_W = 1900, DUNGEON_H = 1150;
 const DUNGEONS = [
   { id:"crypte", name:"Crypte der Botten", icon:"🪦", zone:"grafvelden", kind:"crypte",
-    x:2200, y:2200, theme:"#a8a29e", boss:"Beenderheer Malachar", waves:3, gold:200 },
+    x:3300, y:3300, theme:"#a8a29e", boss:"Beenderheer Malachar", waves:3, gold:200 },
   { id:"spinnengrot", name:"Spinnengrot", icon:"🕸️", zone:"spinnenwoud", kind:"grot",
-    x:1800, y:4300, theme:"#a3e635", boss:"Webmoeder Vespera", waves:3, gold:260 },
+    x:2700, y:6450, theme:"#a3e635", boss:"Webmoeder Vespera", waves:3, gold:260 },
   { id:"ijscrypte", name:"IJscrypte", icon:"❄️", zone:"sneeuwbergen", kind:"crypte",
-    x:11800, y:2200, theme:"#7dd3fc", boss:"Vorstheer Korgath", waves:4, gold:340 },
+    x:17700, y:3300, theme:"#7dd3fc", boss:"Vorstheer Korgath", waves:4, gold:340 },
   { id:"faraotombe", name:"Tombe van de Verdoemde Koning", icon:"🏜️", zone:"woestijn", kind:"tombe",
-    x:12200, y:4300, theme:"#f59e0b", boss:"Verdoemde Koning Draven", waves:4, gold:380 },
+    x:18300, y:6450, theme:"#f59e0b", boss:"Verdoemde Koning Draven", waves:4, gold:380 },
   { id:"jungletempel", name:"Verzonken Jungletempel", icon:"🌴", zone:"jungle", kind:"tempel",
-    x:2200, y:11800, theme:"#22c55e", boss:"Rankenheer Morvain", waves:4, gold:420 },
+    x:3300, y:17700, theme:"#22c55e", boss:"Rankenheer Morvain", waves:4, gold:420 },
   { id:"kathedraalkelder", name:"Kathedraal-kelders", icon:"⛪", zone:"kathedraal", kind:"kathedraal",
-    x:12200, y:7000, theme:"#c084fc", boss:"Klokkenluider Nyxara", waves:5, gold:520 },
+    x:18300, y:10500, theme:"#c084fc", boss:"Klokkenluider Nyxara", waves:5, gold:520 },
   { id:"slagveldcrypte", name:"Crypte van het Slagveld", icon:"⚔️", zone:"slagveld", kind:"crypte",
-    x:6500, y:12400, theme:"#ef4444", boss:"Oorlogsheer Thorghul", waves:5, gold:580 },
+    x:9750, y:18600, theme:"#ef4444", boss:"Oorlogsheer Thorghul", waves:5, gold:580 },
   { id:"hellepoort", name:"De Hellepoort", icon:"🌋", zone:"hellevlakte", kind:"hellepoort",
-    x:12400, y:10400, theme:"#ff5a1c", boss:"Seraphelle, Hart van de Hellepoort", waves:6, gold:800 },
+    x:18600, y:15600, theme:"#ff5a1c", boss:"Seraphelle, Hart van de Hellepoort", waves:6, gold:800 },
 ];
 function dungeonById(id){ return DUNGEONS.find(d => d.id === id) || null; }
 function dungeonWaveSize(def, wave){ return 5 + wave*3 + def.waves; }
@@ -705,16 +725,110 @@ function dungeonReward(def){
 }
 // Landmarks: verre schatkisten (eenmalig per run) + levensbron.
 const LANDMARKS = [
-  { id:"kist-moeras", kind:"kist", name:"Moerasschat", x:1500, y:7600 },
-  { id:"kist-woestijn", kind:"kist", name:"Tombeschat", x:13000, y:3600 },
-  { id:"kist-sneeuw", kind:"kist", name:"Vorstschat", x:12600, y:1500 },
-  { id:"kist-jungle", kind:"kist", name:"Jungleschat", x:1500, y:12600 },
-  { id:"kist-helle", kind:"kist", name:"Helleschat", x:13200, y:11200 },
-  { id:"bron", kind:"bron", name:"Levensbron", x:7000, y:5600 },
+  { id:"kist-moeras", kind:"kist", name:"Moerasschat", x:2250, y:11400 },
+  { id:"kist-woestijn", kind:"kist", name:"Tombeschat", x:19500, y:5400 },
+  { id:"kist-sneeuw", kind:"kist", name:"Vorstschat", x:18900, y:2250 },
+  { id:"kist-jungle", kind:"kist", name:"Jungleschat", x:2250, y:18900 },
+  { id:"kist-helle", kind:"kist", name:"Helleschat", x:19800, y:16800 },
+  { id:"bron", kind:"bron", name:"Levensbron", x:10500, y:8400 },
+  // Extra landmarks voor de grotere v5.0-wereld (verre hoeken/randen).
+  { id:"kist-woud", kind:"kist", name:"Woudschat", x:9000, y:2400 },
+  { id:"kist-spinnen", kind:"kist", name:"Webschat", x:2100, y:5400 },
+  { id:"kist-kathedraal", kind:"kist", name:"Klokkenschat", x:19500, y:11400 },
+  { id:"kist-slagveld", kind:"kist", name:"Oorlogsschat", x:8100, y:19500 },
+  { id:"kist-as", kind:"kist", name:"Asschat", x:14700, y:19800 },
+  { id:"bron-zuid", kind:"bron", name:"Levensbron", x:14700, y:16500 },
+];
+// Bruggen over ravijnen op de hoofdroutes vanuit Somberdorp (v5.0):
+// verhoogd dek met pijlers/relingen/trappen, puur visuele diepte.
+const BRIDGES = [
+  { id:"brug-noord", x:10500, y:7200, vertical:true },
+  { id:"brug-zuid",  x:10500, y:14100, vertical:true },
+  { id:"brug-oost",  x:14400, y:10500, vertical:false },
+  { id:"brug-west",  x:6600,  y:10500, vertical:false },
 ];
 function minimapProject(x, y, rect){
   return { x: rect.x + (x / WORLD_W) * rect.w,
            y: rect.y + (y / WORLD_H) * rect.h };
+}
+
+// ---------- 2.5D-diepte (v5.0, pure functies, testbaar) ----------
+// Bovenaanzicht met diepte-suggestie in canvas-2D: objecten krijgen
+// een "hoogte" (extrusie naar rechtsboven), slagschaduw naar
+// rechtsonder, terrein heeft een glad hoogteveld en alles tekent in
+// y-volgorde (voeten-y), zodat je achter bomen/huizen kunt lopen.
+const SUN = { x:0.55, y:0.38 }; // schaduwrichting (rechtsonder)
+function clamp01(v){ return Math.max(0, Math.min(1, v)); }
+// Glad deterministisch hoogteveld 0..1 (heuvels/kliffen). Rond het
+// dorp afgevlakt, zodat de hub vlak en leesbaar blijft.
+function terrainHeightAt(x, y){
+  let h = 0.5
+    + 0.27 * Math.sin(x/1750 + Math.sin(y/2350) * 1.35)
+    + 0.21 * Math.cos(y/1480 + Math.sin(x/2650) * 1.1)
+    + 0.10 * Math.sin((x + y)/720);
+  h = clamp01(h);
+  const dv = Math.hypot(x - WORLD_START.x, y - WORLD_START.y);
+  if (dv < 1100){ // dorp + directe omgeving vlak
+    const f = Math.max(0, (dv - 620) / 480);
+    h = 0.42 + (h - 0.42) * f;
+  }
+  return h;
+}
+// Lichtfactor voor grondtegels: hoog = lichter, laag = donkerder.
+function elevationShade(h){ return 0.80 + clamp01(h) * 0.38; }
+// Klifrand als het hoogteverschil met de buurtegel groot is.
+function isCliffEdge(h, hNeighbor){ return (h - hNeighbor) > 0.14; }
+// Diepte-sleutel: voeten-y (+ optionele bias voor grondobjecten).
+function depthKey(item){ return item.y + (item.depthBias || 0); }
+// Stabiele kopie, gesorteerd van achter (kleine y) naar voor.
+function sortByDepth(items){
+  return items.map((it, i)=>({ it, i }))
+    .sort((a, b)=> (depthKey(a.it) - depthKey(b.it)) || (a.i - b.i))
+    .map(o=>o.it);
+}
+// Voetschaduw bij hoppen: hoger = kleiner, lichter en verschoven.
+function shadowForHeight(hop, baseW){
+  const t = clamp01((hop || 0) / 120);
+  const scale = 1 - t * 0.5;
+  return { w: baseW * scale, alpha: 0.38 * (1 - t * 0.55),
+           offsetX: (hop || 0) * SUN.x * 0.7,
+           offsetY: (hop || 0) * SUN.y * 0.4 };
+}
+function hopHeight(anim, amp){ return Math.abs(Math.sin(anim * 5.2)) * (amp || 9); }
+// Geëxtrudeerde doos: voorkant + bovenvlak + rechter zijvlak.
+// depth = visuele diepte in px; top verschuift rechtsboven.
+function extrudedBox(x, y, w, h, depth){
+  const dx = depth * 0.55, dy = -depth;
+  return {
+    front: [[x,y],[x+w,y],[x+w,y+h],[x,y+h]],
+    top:   [[x,y],[x+dx,y+dy],[x+w+dx,y+dy],[x+w,y]],
+    side:  [[x+w,y],[x+w+dx,y+dy],[x+w+dx,y+h+dy],[x+w,y+h]],
+    dx, dy,
+  };
+}
+// Parallax: achtergrondlagen schuiven trager mee dan de camera.
+function parallaxOffset(camX, camY, factor){
+  return { x: -camX * factor, y: -camY * factor };
+}
+// Fakkel-lichtkring: flikkerende straal, deterministisch per fakkel.
+function torchGlowRadius(timeMs, seed, base){
+  const b = base || 78;
+  return b * (1 + Math.sin(timeMs/90 + (seed || 0) * 1.7) * 0.16
+              + Math.sin(timeMs/37 + (seed || 0) * 4.3) * 0.05);
+}
+// Grondschaduw van een projectiel op hoogte `height` boven de grond.
+function projectileShadow(x, y, height){
+  const t = clamp01((height || 0) / 140);
+  return { x: x + (height || 0) * SUN.x * 0.8,
+           y: y + 16 + (height || 0) * SUN.y * 0.5,
+           w: 26 * (1 - t * 0.45), alpha: 0.34 * (1 - t * 0.6) };
+}
+// Granaatboog: hoogte + grondpositie op fractie f van de vlucht.
+function grenadeArcHeight(f, maxH){ return Math.sin(clamp01(f) * Math.PI) * (maxH || 105); }
+function grenadeGroundPos(gr, f){
+  const t = clamp01(f);
+  return { x: gr.sx + (gr.tx - gr.sx) * t,
+           y: (gr.sy + 14) + (gr.ty - (gr.sy + 14)) * t };
 }
 
 // ---------- Somberdorp, permanente upgrades, missies, save ----------
@@ -883,7 +997,7 @@ const STORY_QUESTS = [
   { id:"hamer", icon:"🔨", title:"De verdwenen smidshamer", giver:"smid",
     story:"Sjaak vloekt zacht. \"Mijn runenhamer ligt nog bij de grafstenen in de Grafvelden, waar de ondoden hem uit mijn kar trokken. Zonder die hamer kan ik niets smeden dat de duisternis doorstaat. Haal hem terug, held.\"",
     objective:"Haal de runenhamer op in de Grafvelden en breng hem naar Smid Sjaak.",
-    type:"ophalen", x:2650, y:1850, target:1, rewardGold:250, rewardLuck:0.35 },
+    type:"ophalen", x:3975, y:2775, target:1, rewardGold:250, rewardLuck:0.35 },
   { id:"crypte", icon:"🪦", title:"Zuiver de crypte", giver:"wijze",
     story:"Wilma staart in haar bol. \"Onder de Grafvelden roert de Beenderheer zich. Zijn bottenkruipers kruipen elke nacht dichter naar ons dorp. Daal af in de Crypte der Botten en breek zijn macht.\"",
     objective:"Versla de baas van de Crypte der Botten (Grafvelden).",
@@ -899,7 +1013,7 @@ const STORY_QUESTS = [
   { id:"relikwie", icon:"🌴", title:"Het verloren relikwie", giver:"winkelier",
     story:"Wout fluistert: \"In de Verdoemde Jungle ligt een relikwie van de oude koningen. Verzamelaars betalen er een vermogen voor. Het gloeit groen tussen de ranken — je kunt het niet missen.\"",
     objective:"Haal het gloeiende relikwie op in de Verdoemde Jungle.",
-    type:"ophalen", x:2700, y:12300, target:1, rewardGold:700, rewardLuck:0.55 },
+    type:"ophalen", x:4050, y:18450, target:1, rewardGold:700, rewardLuck:0.55 },
   { id:"slagveld", icon:"⚔️", title:"Rust voor de gevallenen", giver:"smid",
     story:"Sjaak kijkt naar het zuiden. \"Op het Slagveld rusten mijn oude kameraden — maar hun geesten rusten niet. Versla wat daar rondwaart, zodat ze eindelijk kunnen slapen.\"",
     objective:"Versla 40 monsters op het Slagveld.",
@@ -1001,7 +1115,7 @@ function rollPotionDrop(rnd, kind){
 // Save: bank, permanente upgrades, missies, tellers, ontdekte zones.
 // sanitizeSave maakt elke (ook oude/kapotte) save veilig bruikbaar.
 function defaultSave(){
-  return { bank:0, upgrades:{}, questIndex:0, questBaseline:0, questsDone:0,
+  return { version:5, bank:0, upgrades:{}, questIndex:0, questBaseline:0, questsDone:0,
     counters:{ kills:0, glorimax:0, shiny:0, dungeons:0, distanceM:0, maxLevel:1, storyQuests:0 },
     discoveredZones:["somberdorp"], lastDaily:null,
     storyIndex:0, storyState:"beschikbaar", storyProgress:0 };
@@ -1040,11 +1154,13 @@ function sanitizeSave(raw){
   const sq = STORY_QUESTS[d.storyIndex];
   d.storyProgress = sq ? Math.min(sq.target, Math.floor(num(raw.storyProgress, 0))) : 0;
   if (!sq){ d.storyState = "beschikbaar"; d.storyProgress = 0; }
+  d.version = 5; // v5.0: gemigreerd, voortgang ongewijzigd
   return d;
 }
-// Migreert een v3.1-save naar v4.0: alles behouden, zones hernoemd,
-// verhaalquests toegevoegd. sanitizeSave doet het werk; deze functie
-// maakt de migratie expliciet en testbaar.
+// Migreert een v3.1/v4.0-save naar v5.0: bank, upgrades, missies,
+// verhaalquests en tellers blijven behouden (alleen de wereld werd
+// groter, de voortgang is positie-onafhankelijk). sanitizeSave doet
+// het werk; deze functie maakt de migratie expliciet en testbaar.
 function migrateSave(raw){ return sanitizeSave(raw); }
 
 if (typeof module !== "undefined" && module.exports) {
@@ -1071,7 +1187,11 @@ if (typeof module !== "undefined" && module.exports) {
     clampCamera, isOnScreen, spawnPointAround,
     CHUNK_SIZE, chunkSeed, chunkRng, chunkDecor, zoneVariant,
     DUNGEON_W, DUNGEON_H, DUNGEONS, dungeonById, dungeonWaveSize,
-    dungeonReward, LANDMARKS, minimapProject,
+    dungeonReward, LANDMARKS, BRIDGES, minimapProject,
+    SUN, clamp01, terrainHeightAt, elevationShade, isCliffEdge,
+    depthKey, sortByDepth, shadowForHeight, hopHeight, extrudedBox,
+    parallaxOffset, torchGlowRadius, projectileShadow,
+    grenadeArcHeight, grenadeGroundPos, DECOR_HEIGHT, decorHeight,
     VILLAGE, VILLAGE_HOUSES, NPCS, npcById, inVillage,
     PERMA_UPGRADES, PERMA_START_WEAPONS, permaById, permaPrice,
     permaLevel, buyPerma, permaBonuses,
@@ -1313,11 +1433,47 @@ function spriteFrames(name, opts){
   spriteCache[key] = frames;
   return frames;
 }
-function drawShadow(x, y, w){
-  ctx.fillStyle = "rgba(0,0,0,0.35)";
+// Voetschaduw (v5.0): schaalt/verschuift mee met de hop-hoogte.
+function drawShadow(x, y, w, hop){
+  const sh = shadowForHeight(hop || 0, w);
+  ctx.fillStyle = "rgba(0,0,0," + sh.alpha + ")";
   ctx.beginPath();
-  ctx.ellipse(x, y, w/2, w/6, 0, 0, Math.PI*2);
+  ctx.ellipse(x + sh.offsetX, y + sh.offsetY, sh.w/2, sh.w/6, 0, 0, Math.PI*2);
   ctx.fill();
+}
+// Slagschaduw van een hoog object: langwerpig vlak naar rechtsonder.
+function drawCastShadow(x, y, w, height){
+  const len = (height || 40) * 0.85;
+  ctx.fillStyle = "rgba(0,0,0,0.30)";
+  ctx.beginPath();
+  ctx.moveTo(x - w/2, y);
+  ctx.lineTo(x + w/2, y);
+  ctx.lineTo(x + w/2 + len*SUN.x, y + len*SUN.y);
+  ctx.lineTo(x - w/2 + len*SUN.x, y + len*SUN.y);
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = "rgba(0,0,0,0.22)";
+  ctx.beginPath();
+  ctx.ellipse(x + len*SUN.x*0.4, y + len*SUN.y*0.4, w*0.62, w*0.20, 0, 0, Math.PI*2);
+  ctx.fill();
+}
+function poly(points, fill){
+  ctx.fillStyle = fill;
+  ctx.beginPath();
+  points.forEach((pt, i)=> i ? ctx.lineTo(pt[0], pt[1]) : ctx.moveTo(pt[0], pt[1]));
+  ctx.closePath(); ctx.fill();
+}
+// shade() voor zowel #hex als rgb(...) (grondkleuren mengen naar rgb).
+function shadeAny(col, f){
+  if (col[0] === "#") return shade(col, f);
+  const m = col.match(/\d+/g); if (!m) return col;
+  return "rgb(" + m.slice(0,3).map(v=>
+    Math.max(0, Math.min(255, Math.round(+v * f)))).join(",") + ")";
+}
+// Geëxtrudeerde doos tekenen: zijvlak donker, bovenvlak licht.
+function drawExtrudedBox(x, y, w, h, depth, front, top, side){
+  const b = extrudedBox(x, y, w, h, depth);
+  poly(b.side, side); poly(b.top, top); poly(b.front, front);
+  return b;
 }
 // Tekent een sprite met de voeten als anker (squash & stretch en
 // ademhaling schalen vanaf de grond). opts: {blink, shiny, squash,
@@ -1330,7 +1486,7 @@ function drawSprite(name, x, y, size, flip, flash, animTime, moving, hop, opts){
                                       shiny:!!opts.shiny });
   const frame = moving ? Math.floor((animTime||0)*10) % SPRITE_FRAMES : 0;
   const dh = size*h/w;
-  drawShadow(x, y + dh/2 - 3, size*(hop ? 0.58 : 0.8));
+  drawShadow(x, y + dh/2 - 3, size*0.8, hop || 0);
   let sx = 1, sy = 1;
   if (opts.squash){ sx += opts.squash; sy -= opts.squash; }
   if (!moving && !opts.squash){ // idle-ademhaling
@@ -1787,11 +1943,15 @@ const store = {
 };
 let state = "menu"; // menu | playing | paused | levelup | gameover | shop | quest
 // Permanente voortgang: bank, upgrades, missies, verhaalquests, tellers.
-// v4.0 leest save_v4; bestaat die niet, dan migreert de v3.1-save
-// (bank/upgrades/missies blijven behouden). Opslaan schrijft beide
-// sleutels, zodat ook teruggaan naar v3.1 niets verliest.
-let SAVE = sanitizeSave(store.get("save_v4", null) || migrateSave(store.get("save_v31", null)));
-function persistSave(){ store.set("save_v4", SAVE); store.set("save_v31", SAVE); }
+// v5.0 leest save_v5; bestaat die niet, dan migreert de v4.0-save
+// (en anders v3.1) — bank/upgrades/missies/quests blijven behouden.
+// Opslaan schrijft alle sleutels, zodat teruggaan niets verliest.
+let SAVE = sanitizeSave(store.get("save_v5", null) ||
+  migrateSave(store.get("save_v4", null) || store.get("save_v31", null)));
+function persistSave(){
+  store.set("save_v5", SAVE); store.set("save_v4", SAVE);
+  store.set("save_v31", SAVE);
+}
 let questDialog = null, questSelection = 0; // quest-dialoog (v4.0)
 let shopNpc = null, shopSelection = 0;
 function addGold(amount){
@@ -3031,13 +3191,24 @@ function visibleDecor(){
   return items;
 }
 function drawTorch(x, y, s){
-  const fl = 1 + Math.sin(performance.now()/90 + x*0.7)*0.18;
-  const glow = ctx.createRadialGradient(x,y-34*s,2,x,y-34*s,74*s*fl);
+  const now = performance.now();
+  const fl = 1 + Math.sin(now/90 + x*0.7)*0.18;
+  const glowR = torchGlowRadius(now, x*0.013 + y*0.007, 78*s);
+  // Lichtkring op de grond (ellips = bovenaanzicht) + halo in de lucht.
+  const ground = ctx.createRadialGradient(x,y+6*s,2,x,y+6*s,glowR);
+  ground.addColorStop(0,"rgba(255,170,60,0.34)");
+  ground.addColorStop(1,"rgba(255,120,20,0)");
+  ctx.fillStyle = ground;
+  ctx.beginPath(); ctx.ellipse(x, y+6*s, glowR, glowR*0.42, 0, 0, Math.PI*2); ctx.fill();
+  const glow = ctx.createRadialGradient(x,y-34*s,2,x,y-34*s,glowR*fl);
   glow.addColorStop(0,"rgba(255,170,60,0.45)");
   glow.addColorStop(1,"rgba(255,120,20,0)");
   ctx.fillStyle = glow;
-  ctx.beginPath(); ctx.arc(x,y-34*s,74*s*fl,0,Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.arc(x,y-34*s,glowR*fl,0,Math.PI*2); ctx.fill();
+  drawCastShadow(x, y+6*s, 12*s, 44*s);
   ctx.fillStyle = "#292524"; ctx.fillRect(x-3*s, y-30*s, 6*s, 34*s);
+  ctx.fillStyle = "rgba(255,190,90,0.55)"; ctx.fillRect(x-3*s, y-30*s, 2*s, 34*s);
+  ctx.fillStyle = "rgba(0,0,0,0.45)"; ctx.fillRect(x+1*s, y-30*s, 2*s, 34*s);
   ctx.fillStyle = "#ffb020";
   ctx.beginPath(); ctx.ellipse(x, y-38*s, 6*s*fl, 11*s*fl, 0, 0, Math.PI*2); ctx.fill();
   ctx.fillStyle = "#fff3c4";
@@ -3045,13 +3216,17 @@ function drawTorch(x, y, s){
 }
 function drawDecorItem(it){
   const { x, y, s } = it;
-  drawShadow(x, y+14*s, 34*s);
+  drawCastShadow(x, y+14*s, 36*s, it.h || decorHeight(it.kind, s));
   if (it.kind === "grafsteen"){
+    poly([[x+13*s,y-22*s],[x+20*s,y-30*s],[x+20*s,y+6*s],[x+13*s,y+12*s]], "#3f3a36");
     ctx.fillStyle = "#57534e";
     ctx.beginPath();
     ctx.moveTo(x-13*s,y+12*s); ctx.lineTo(x-13*s,y-22*s);
     ctx.arc(x,y-22*s,13*s,Math.PI,0); ctx.lineTo(x+13*s,y+12*s);
     ctx.closePath(); ctx.fill();
+    ctx.fillStyle = "rgba(255,255,255,0.14)";
+    ctx.beginPath(); ctx.arc(x,y-22*s,13*s,Math.PI,Math.PI*1.55);
+    ctx.lineTo(x,y-22*s); ctx.closePath(); ctx.fill();
     ctx.fillStyle = "#78716c"; ctx.fillRect(x-13*s,y-24*s,7*s,36*s);
     ctx.strokeStyle = "rgba(0,0,0,0.5)"; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.moveTo(x-6*s,y-14*s); ctx.lineTo(x+6*s,y-14*s);
@@ -3069,12 +3244,21 @@ function drawDecorItem(it){
       ctx.quadraticCurveTo(x+dx*0.5*s,y-52*s,x+dx*s,y+dy*s); ctx.stroke();
     }
     if (leaf){
+      // Kruin in diepte-lagen: donkere onderlaag, lichte bovenlaag.
+      ctx.fillStyle = shadeAny(leaf, 0.55);
+      for (const [bx,by,br] of [[4,-60,27],[-16,-46,19],[24,-48,19]]){
+        ctx.beginPath(); ctx.arc(x+bx*s,y+by*s,br*s,0,Math.PI*2); ctx.fill();
+      }
       ctx.fillStyle = leaf;
       for (const [bx,by,br] of [[0,-66,26],[-20,-52,18],[20,-54,18]]){
         ctx.beginPath(); ctx.arc(x+bx*s,y+by*s,br*s,0,Math.PI*2); ctx.fill();
       }
+      ctx.fillStyle = shadeAny(leaf, 1.45);
+      for (const [bx,by,br] of [[-7,-74,15],[-25,-58,10],[13,-62,10]]){
+        ctx.beginPath(); ctx.arc(x+bx*s,y+by*s,br*s,0,Math.PI*2); ctx.fill();
+      }
       ctx.fillStyle = "rgba(0,0,0,0.35)";
-      ctx.beginPath(); ctx.arc(x+8*s,y-58*s,16*s,0,Math.PI*2); ctx.fill();
+      ctx.beginPath(); ctx.arc(x+10*s,y-54*s,15*s,0,Math.PI*2); ctx.fill();
     }
     if (it.kind === "moerasboom"){ // gifpoel
       ctx.fillStyle = "rgba(132,204,22,0.35)";
@@ -3088,6 +3272,7 @@ function drawDecorItem(it){
       ctx.beginPath();
       ctx.moveTo(x-w/2, yy); ctx.lineTo(x+w/2, yy); ctx.lineTo(x, yy-30*s);
       ctx.closePath(); ctx.fill();
+      poly([[x,yy-30*s],[x+w/2,yy],[x,yy]], "rgba(0,0,0,0.38)"); // schaduwkant
       ctx.fillStyle = "rgba(226,232,240,0.75)"; // sneeuw op de takken
       ctx.fillRect(x-w/4, yy-12*s, w/2, 3*s);
     }
@@ -3105,8 +3290,8 @@ function drawDecorItem(it){
     ctx.beginPath(); ctx.arc(x,y-30*s,6*s,0,Math.PI*2); ctx.fill();
     ctx.fillStyle = "#dc2626"; ctx.fillRect(x-2,y-32*s,4,4);
   } else if (it.kind === "tombe"){
-    ctx.fillStyle = "#78716c"; ctx.fillRect(x-24*s,y-18*s,48*s,32*s);
-    ctx.fillStyle = "#57534e"; ctx.fillRect(x-28*s,y-26*s,56*s,10*s);
+    drawExtrudedBox(x-24*s, y-18*s, 48*s, 32*s, 16*s, "#78716c", "#a8a29e", "#44403c");
+    drawExtrudedBox(x-28*s, y-28*s, 56*s, 10*s, 16*s, "#57534e", "#8a8378", "#33302c");
     ctx.fillStyle = "#1c1917"; ctx.fillRect(x-8*s,y-8*s,16*s,22*s);
     ctx.fillStyle = "#d9a441"; ctx.fillRect(x-2*s,y-24*s,4*s,8*s);
     ctx.fillStyle = "#44403c";
@@ -3114,10 +3299,12 @@ function drawDecorItem(it){
     ctx.beginPath(); ctx.moveTo(x+27*s,y-30*s); ctx.lineTo(x+39*s,y-30*s);
     ctx.lineTo(x+33*s,y-42*s); ctx.closePath(); ctx.fill();
   } else if (it.kind === "zuil"){
+    poly([[x+9*s,y-46*s],[x+16*s,y-54*s],[x+16*s,y-2*s],[x+9*s,y+6*s]], "#33302c");
     ctx.fillStyle = "#57534e"; ctx.fillRect(x-9*s, y-46*s, 18*s, 52*s);
+    ctx.fillStyle = "#8a8378"; ctx.fillRect(x-9*s, y-46*s, 5*s, 52*s);
     ctx.fillStyle = "#44403c"; ctx.fillRect(x+3*s, y-46*s, 6*s, 52*s);
-    ctx.fillStyle = "#78716c"; ctx.fillRect(x-13*s, y-54*s, 26*s, 9*s);
-    ctx.fillRect(x-13*s, y+4*s, 26*s, 8*s);
+    drawExtrudedBox(x-13*s, y-54*s, 26*s, 9*s, 9*s, "#78716c", "#b5aea4", "#44403c");
+    drawExtrudedBox(x-13*s, y+4*s, 26*s, 8*s, 9*s, "#78716c", "#a8a29e", "#44403c");
     ctx.strokeStyle = "rgba(192,132,252,0.8)"; ctx.lineWidth = 2; // runen
     ctx.beginPath(); ctx.moveTo(x,y-38*s); ctx.lineTo(x,y-12*s);
     ctx.moveTo(x-5*s,y-30*s); ctx.lineTo(x+5*s,y-24*s); ctx.stroke();
@@ -3131,17 +3318,24 @@ function drawDecorItem(it){
     ctx.beginPath(); ctx.moveTo(x+20*s,y-52*s); ctx.lineTo(x+46*s,y-44*s);
     ctx.lineTo(x+20*s,y-34*s); ctx.closePath(); ctx.fill();
     ctx.fillStyle = "#d6d3d1"; ctx.fillRect(x-24*s,y+12*s,16*s,4*s);
-  } else if (it.kind === "asrots"){
-    ctx.fillStyle = "#44403c";
-    ctx.beginPath();
-    ctx.moveTo(x-24*s,y+12*s); ctx.lineTo(x-10*s,y-20*s); ctx.lineTo(x+8*s,y-28*s);
-    ctx.lineTo(x+24*s,y+12*s); ctx.closePath(); ctx.fill();
+  } else if (it.kind === "asrots" || it.kind === "rots"){
+    const base = it.kind === "rots" ? "#57534e" : "#44403c";
+    poly([[x-24*s,y+12*s],[x-10*s,y-20*s],[x+2*s,y+12*s]], shadeAny(base, 1.25));
+    poly([[x-10*s,y-20*s],[x+8*s,y-28*s],[x+24*s,y+12*s],[x+2*s,y+12*s]], base);
+    poly([[x+8*s,y-28*s],[x+24*s,y+12*s],[x+30*s,y+4*s],[x+16*s,y-34*s]], shadeAny(base, 0.6));
+    poly([[x-10*s,y-20*s],[x+8*s,y-28*s],[x+16*s,y-34*s],[x-2*s,y-27*s]], shadeAny(base, 1.55));
+    if (it.kind === "rots"){ ctx.fillStyle = "rgba(255,255,255,0.18)";
+      ctx.fillRect(x-12*s, y-18*s, 14*s, 3*s); }
     ctx.strokeStyle = "rgba(249,115,22,0.85)"; ctx.lineWidth = 2.5;
     ctx.beginPath(); ctx.moveTo(x-8*s,y+8*s); ctx.lineTo(x,y-14*s);
     ctx.lineTo(x+10*s,y+4*s); ctx.stroke();
   } else if (it.kind === "lantaarn"){
     drawTorch(x, y, s);
   } else if (it.kind === "lava"){
+    ctx.fillStyle = "#33211c"; // verhoogde kraterrand (schaduwkant onder)
+    ctx.beginPath(); ctx.ellipse(x+3*s, y+5*s, 35*s, 16*s, 0, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = "#57403a";
+    ctx.beginPath(); ctx.ellipse(x-2*s, y-3*s, 34*s, 15*s, 0, 0, Math.PI*2); ctx.fill();
     ctx.fillStyle = "#1c0f0d";
     ctx.beginPath(); ctx.ellipse(x, y, 32*s, 14*s, 0, 0, Math.PI*2); ctx.fill();
     const glow = 0.65 + 0.35*Math.sin(performance.now()/300 + it.v*9);
@@ -3165,13 +3359,37 @@ function chunkGround(cx, cy){
       const wx = ox + tx*tile, wy = oy + ty*tile;
       const ccx = wx + tile/2, ccy = wy + tile/2;
       const checker = (Math.floor(wx/tile) + Math.floor(wy/tile)) % 2 === 0;
-      g.fillStyle = groundColorAt(ccx, ccy, checker);
+      // Terrein-hoogtegevoel (v5.0): hoog licht, laag donker, plus
+      // klifrand (donkere wand + lichte lip) waar het terrein daalt.
+      const h = terrainHeightAt(ccx, ccy);
+      g.fillStyle = shadeAny(groundColorAt(ccx, ccy, checker), elevationShade(h));
       g.fillRect(tx*tile, ty*tile, tile, tile);
+      if (isCliffEdge(h, terrainHeightAt(ccx, ccy + tile))){
+        g.fillStyle = "rgba(0,0,0,0.42)";
+        g.fillRect(tx*tile, ty*tile + tile - 9, tile, 9);
+        g.fillStyle = "rgba(255,255,255,0.16)";
+        g.fillRect(tx*tile, ty*tile + tile - 12, tile, 3);
+      }
+      if (isCliffEdge(h, terrainHeightAt(ccx + tile, ccy))){
+        g.fillStyle = "rgba(0,0,0,0.34)";
+        g.fillRect(tx*tile + tile - 8, ty*tile, 8, tile);
+        g.fillStyle = "rgba(255,255,255,0.12)";
+        g.fillRect(tx*tile + tile - 11, ty*tile, 3, tile);
+      }
       if (onPath(ccx, ccy)){
         g.fillStyle = checker ? "#5d4b2e" : "#524228";
-        g.globalAlpha = 0.9;
+        g.globalAlpha = 0.92;
         g.fillRect(tx*tile, ty*tile, tile, tile);
         g.globalAlpha = 1;
+        // Verhoogd pad: lichte bovenrand, schaduwrand onderaan.
+        if (!onPath(ccx, ccy - tile)){
+          g.fillStyle = "rgba(255,230,170,0.22)";
+          g.fillRect(tx*tile, ty*tile, tile, 4);
+        }
+        if (!onPath(ccx, ccy + tile)){
+          g.fillStyle = "rgba(0,0,0,0.38)";
+          g.fillRect(tx*tile, ty*tile + tile - 5, tile, 5);
+        }
       }
     }
   chunkGroundCache.set(key, c);
@@ -3187,115 +3405,213 @@ function drawWorldGround(){
     for (let cx = cx0; cx <= cx1; cx++)
       ctx.drawImage(chunkGround(cx, cy), cx*CHUNK_SIZE, cy*CHUNK_SIZE,
                     CHUNK_SIZE, CHUNK_SIZE);
-  ctx.fillStyle = "#1c1917";
-  if (cam.x < 60) ctx.fillRect(0, cam.y, 26, ARENA_H);
-  if (cam.y < 60) ctx.fillRect(cam.x, 0, ARENA_W, 26);
-  if (cam.x + ARENA_W > WORLD_W-60) ctx.fillRect(WORLD_W-26, cam.y, 26, ARENA_H);
-  if (cam.y + ARENA_H > WORLD_H-60) ctx.fillRect(cam.x, WORLD_H-26, ARENA_W, 26);
+  drawBridges();
+  // Wereldrand als klifwand: donkere wand + lichte bovenlip.
+  ctx.fillStyle = "#241d1a";
+  if (cam.x < 90){ ctx.fillRect(0, cam.y, 30, ARENA_H);
+    ctx.fillStyle = "#4a3f36"; ctx.fillRect(30, cam.y, 5, ARENA_H);
+    ctx.fillStyle = "rgba(255,255,255,0.14)"; ctx.fillRect(35, cam.y, 3, ARENA_H); }
+  ctx.fillStyle = "#241d1a";
+  if (cam.y < 90){ ctx.fillRect(cam.x, 0, ARENA_W, 30);
+    ctx.fillStyle = "#4a3f36"; ctx.fillRect(cam.x, 30, ARENA_W, 5);
+    ctx.fillStyle = "rgba(255,255,255,0.14)"; ctx.fillRect(cam.x, 35, ARENA_W, 3); }
+  ctx.fillStyle = "#241d1a";
+  if (cam.x + ARENA_W > WORLD_W-90){ ctx.fillRect(WORLD_W-30, cam.y, 30, ARENA_H);
+    ctx.fillStyle = "rgba(0,0,0,0.5)"; ctx.fillRect(WORLD_W-38, cam.y, 8, ARENA_H); }
+  ctx.fillStyle = "#241d1a";
+  if (cam.y + ARENA_H > WORLD_H-90){ ctx.fillRect(cam.x, WORLD_H-30, ARENA_W, 30);
+    ctx.fillStyle = "rgba(0,0,0,0.5)"; ctx.fillRect(cam.x, WORLD_H-38, ARENA_W, 8); }
+}
+// Bruggen over ravijnen (v5.0): verhoogd plankendek met zijvlak,
+// pijlers, relingen en traptreden aan beide uiteinden.
+function drawBridges(){
+  for (const b of BRIDGES){
+    if (!isOnScreen(b.x, b.y, G.cam, 420)) continue;
+    const L = 340, W = 120; // lengte langs de route, breedte dwars
+    ctx.save();
+    ctx.translate(b.x, b.y);
+    if (!b.vertical) ctx.rotate(Math.PI/2);
+    // Ravijn: donkere kloof dwars onder de brug + rotswanden.
+    ctx.fillStyle = "#0d0a10";
+    ctx.fillRect(-340, -95, 680, 190);
+    ctx.fillStyle = "#2b2320";
+    ctx.fillRect(-340, -95, 680, 22); ctx.fillRect(-340, 73, 680, 22);
+    ctx.fillStyle = "rgba(255,255,255,0.10)";
+    ctx.fillRect(-340, -73, 680, 4); ctx.fillRect(-340, 69, 680, 4);
+    // Slagschaduw van het dek in de kloof.
+    ctx.fillStyle = "rgba(0,0,0,0.55)";
+    ctx.fillRect(-W/2 + 26, -L/2 + 30, W, L);
+    // Pijlers.
+    for (const py of [-110, 0, 110]){
+      drawExtrudedBox(-W/2+12, py-16, 26, 32, 12, "#44403c", "#78716c", "#292524");
+      drawExtrudedBox(W/2-38, py-16, 26, 32, 12, "#44403c", "#78716c", "#292524");
+    }
+    // Dek: zijvlak (donker) + bovenvlak met planken.
+    poly([[W/2,-L/2],[W/2+16,-L/2-14],[W/2+16,L/2-14],[W/2,L/2]], "#3a2a1a");
+    ctx.fillStyle = "#6d4c2f"; ctx.fillRect(-W/2, -L/2, W, L);
+    for (let i = 0; i < 12; i++){
+      ctx.fillStyle = i%2 ? "#7a5636" : "#63452a";
+      ctx.fillRect(-W/2, -L/2 + i*(L/12), W, L/12 - 3);
+      ctx.fillStyle = "rgba(255,230,180,0.18)";
+      ctx.fillRect(-W/2, -L/2 + i*(L/12), W, 3);
+    }
+    // Relingen: palen + bovenbalk, met schaduwkant.
+    for (const rx of [-W/2+4, W/2-12]){
+      ctx.fillStyle = "#2e2015"; ctx.fillRect(rx, -L/2, 8, L);
+      ctx.fillStyle = "#8a5a2b"; ctx.fillRect(rx, -L/2, 4, L);
+      for (let i = 0; i <= 6; i++){
+        const py = -L/2 + i*(L/6);
+        drawExtrudedBox(rx-3, py-7, 14, 14, 7, "#4a3421", "#8a5a2b", "#241708");
+      }
+    }
+    // Traptreden aan beide uiteinden.
+    for (const dir of [-1, 1]) for (let i = 0; i < 3; i++){
+      const sy = dir*(L/2 + i*20), sh = 18 - i*5;
+      ctx.fillStyle = ["#57534e","#4a4540","#3d3833"][i];
+      ctx.fillRect(-W/2+8, dir>0 ? sy : sy-18, W-16, 18);
+      ctx.fillStyle = "rgba(255,255,255,0.14)";
+      ctx.fillRect(-W/2+8, dir>0 ? sy : sy-18, W-16, 3);
+      void sh;
+    }
+    ctx.restore();
+    text("🌉", b.x, b.y - (b.vertical ? L/2+44 : 84), 20, "#d6d3d1");
+  }
+}
+function drawEntrance(d){
+  if (!isOnScreen(d.x, d.y, G.cam, 190)) return;
+  const done = G.dungeonsDone[d.id];
+  drawCastShadow(d.x, d.y+38, 140, 120);
+  // Traptreden naar de poort (diepte aan de voorkant).
+  for (let i = 0; i < 3; i++){
+    ctx.fillStyle = ["#6b645c","#57514b","#453f39"][i];
+    ctx.fillRect(d.x-52+i*7, d.y+34+i*11, 104-i*14, 11);
+    ctx.fillStyle = "rgba(255,255,255,0.15)";
+    ctx.fillRect(d.x-52+i*7, d.y+34+i*11, 104-i*14, 3);
+  }
+  // Poortgebouw: zijmuur (donker) + dakvlak (licht) + voorkant.
+  drawExtrudedBox(d.x-58, d.y-78, 116, 112, 30, "#57534e", "#8a8378", "#33302c");
+  ctx.fillStyle = "#78716c"; ctx.fillRect(d.x-58, d.y-78, 116, 16);
+  ctx.fillStyle = "rgba(255,255,255,0.13)"; ctx.fillRect(d.x-58, d.y-78, 30, 112);
+  ctx.fillStyle = "rgba(0,0,0,0.28)"; ctx.fillRect(d.x+34, d.y-78, 24, 112);
+  // Opening met binnen-diepte: donkere tunnel + lichte boogrand.
+  ctx.fillStyle = done ? "#44403c" : "#05070f";
+  ctx.beginPath();
+  ctx.moveTo(d.x-34, d.y+34); ctx.lineTo(d.x-34, d.y-28);
+  ctx.arc(d.x, d.y-28, 34, Math.PI, 0);
+  ctx.lineTo(d.x+34, d.y+34); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = "rgba(255,255,255,0.35)"; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.arc(d.x, d.y-28, 34, Math.PI, Math.PI*1.6); ctx.stroke();
+  ctx.strokeStyle = "rgba(0,0,0,0.6)";
+  ctx.beginPath(); ctx.arc(d.x, d.y-28, 34, Math.PI*1.6, 0); ctx.stroke();
+  if (!done){
+    const glow = 0.35 + 0.25*Math.sin(performance.now()/260);
+    ctx.fillStyle = d.theme; ctx.globalAlpha = glow;
+    ctx.beginPath(); ctx.arc(d.x, d.y-6, 26, 0, Math.PI*2); ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+  // Dakbalk in themakleur, geëxtrudeerd.
+  drawExtrudedBox(d.x-62, d.y-94, 124, 14, 30, d.theme,
+                  shadeAny(d.theme, 1.35), shadeAny(d.theme, 0.55));
+  drawTorch(d.x-76, d.y+34, 0.9); drawTorch(d.x+76, d.y+34, 0.9);
+  ctx.strokeStyle = d.theme; ctx.lineWidth = 2.5; // runen op de boog
+  for (const rx of [-40,-14,14,40]){
+    ctx.beginPath(); ctx.moveTo(d.x+rx, d.y-70); ctx.lineTo(d.x+rx, d.y-52);
+    ctx.moveTo(d.x+rx-5, d.y-64); ctx.lineTo(d.x+rx+5, d.y-58); ctx.stroke();
+  }
+  text(d.icon + " " + d.name + (done ? " ✓" : ""), d.x, d.y-112, 17,
+       done ? "#94a3b8" : "#fff");
+}
+function drawLandmark(lm){
+  if (!isOnScreen(lm.x, lm.y, G.cam, 140)) return;
+  if (lm.kind === "kist"){
+    if (G.landmarksClaimed[lm.id]) return;
+    drawCastShadow(lm.x, lm.y+18, 58, 40);
+    drawExtrudedBox(lm.x-26, lm.y-12, 52, 30, 14, "#3f2a18", "#6d4c2f", "#241708");
+    drawExtrudedBox(lm.x-26, lm.y-26, 52, 14, 14, "#a9743f", "#d9a441", "#6d4c2f");
+    ctx.fillStyle = "#ffd94a"; ctx.fillRect(lm.x-4, lm.y-14, 8, 16);
+    const tw = Math.sin(performance.now()/200) > 0;
+    if (tw) text("✨", lm.x+34, lm.y-30, 18, "#fde047");
+    text("🎁 " + lm.name, lm.x, lm.y-46, 15, "#ffd94a");
+  } else {
+    drawCastShadow(lm.x, lm.y+22, 112, 46);
+    // Bassin met zijwand + verhoogde rand + zuiltje in het midden.
+    ctx.fillStyle = "#6b645c";
+    ctx.beginPath(); ctx.ellipse(lm.x, lm.y+14, 56, 20, 0, 0, Math.PI); ctx.fill();
+    ctx.fillRect(lm.x-56, lm.y+2, 112, 12);
+    ctx.fillStyle = "#a8a29e";
+    ctx.beginPath(); ctx.ellipse(lm.x, lm.y+2, 56, 20, 0, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = "#7f1d1d";
+    ctx.beginPath(); ctx.ellipse(lm.x, lm.y+1, 46, 15, 0, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = "rgba(255,255,255,0.20)";
+    ctx.beginPath(); ctx.ellipse(lm.x-14, lm.y-3, 20, 6, -0.3, 0, Math.PI*2); ctx.fill();
+    drawExtrudedBox(lm.x-7, lm.y-16, 14, 18, 7, "#78716c", "#b5aea4", "#44403c");
+    ctx.fillStyle = "rgba(255,255,255,0.75)";
+    const jet = 26 + Math.sin(performance.now()/180)*7;
+    ctx.fillRect(lm.x-3, lm.y-14-jet, 6, jet);
+    ctx.beginPath(); ctx.arc(lm.x, lm.y-14-jet, 9, 0, Math.PI*2); ctx.fill();
+    text("🩸 Levensbron (+HP)", lm.x, lm.y-66, 15, "#f87171");
+  }
 }
 function drawEntrancesAndLandmarks(){
-  for (const d of DUNGEONS){
-    if (!isOnScreen(d.x, d.y, G.cam, 160)) continue;
-    const done = G.dungeonsDone[d.id];
-    drawShadow(d.x, d.y+34, 130);
-    // Poort: stenen boog in themakleur met donkere opening.
-    ctx.fillStyle = "#57534e"; ctx.fillRect(d.x-58, d.y-78, 116, 112);
-    ctx.fillStyle = "#78716c"; ctx.fillRect(d.x-58, d.y-78, 116, 16);
-    ctx.fillStyle = done ? "#44403c" : "#0b0e1a";
-    ctx.beginPath();
-    ctx.moveTo(d.x-34, d.y+34); ctx.lineTo(d.x-34, d.y-28);
-    ctx.arc(d.x, d.y-28, 34, Math.PI, 0);
-    ctx.lineTo(d.x+34, d.y+34); ctx.closePath(); ctx.fill();
-    if (!done){
-      const glow = 0.35 + 0.25*Math.sin(performance.now()/260);
-      ctx.fillStyle = d.theme; ctx.globalAlpha = glow;
-      ctx.beginPath(); ctx.arc(d.x, d.y-6, 26, 0, Math.PI*2); ctx.fill();
-      ctx.globalAlpha = 1;
-    }
-    ctx.fillStyle = d.theme;
-    ctx.fillRect(d.x-58, d.y-92, 116, 14);
-    drawTorch(d.x-72, d.y+30, 0.9); drawTorch(d.x+72, d.y+30, 0.9);
-    ctx.strokeStyle = d.theme; ctx.lineWidth = 2.5; // runen op de boog
-    for (const rx of [-40,-14,14,40]){
-      ctx.beginPath(); ctx.moveTo(d.x+rx, d.y-70); ctx.lineTo(d.x+rx, d.y-52);
-      ctx.moveTo(d.x+rx-5, d.y-64); ctx.lineTo(d.x+rx+5, d.y-58); ctx.stroke();
-    }
-    text(d.icon + " " + d.name + (done ? " ✓" : ""), d.x, d.y-102, 17,
-         done ? "#94a3b8" : "#fff");
-  }
-  for (const lm of LANDMARKS){
-    if (!isOnScreen(lm.x, lm.y, G.cam, 120)) continue;
-    if (lm.kind === "kist"){
-      if (G.landmarksClaimed[lm.id]) continue;
-      drawShadow(lm.x, lm.y+16, 54);
-      ctx.fillStyle = "#3f2a18"; ctx.fillRect(lm.x-26, lm.y-12, 52, 30);
-      ctx.fillStyle = "#a9743f"; ctx.fillRect(lm.x-26, lm.y-24, 52, 14);
-      ctx.fillStyle = "#ffd94a"; ctx.fillRect(lm.x-4, lm.y-14, 8, 16);
-      const tw = Math.sin(performance.now()/200) > 0;
-      if (tw) text("✨", lm.x+30, lm.y-24, 18, "#fde047");
-      text("🎁 " + lm.name, lm.x, lm.y-40, 15, "#ffd94a");
-    } else {
-      drawShadow(lm.x, lm.y+20, 110);
-      ctx.fillStyle = "#a8a29e";
-      ctx.beginPath(); ctx.ellipse(lm.x, lm.y+8, 56, 20, 0, 0, Math.PI*2); ctx.fill();
-      ctx.fillStyle = "#7f1d1d";
-      ctx.beginPath(); ctx.ellipse(lm.x, lm.y+4, 46, 15, 0, 0, Math.PI*2); ctx.fill();
-      ctx.fillStyle = "rgba(255,255,255,0.75)";
-      const jet = 26 + Math.sin(performance.now()/180)*7;
-      ctx.fillRect(lm.x-3, lm.y-jet, 6, jet);
-      ctx.beginPath(); ctx.arc(lm.x, lm.y-jet, 9, 0, Math.PI*2); ctx.fill();
-      text("🩸 Levensbron (+HP)", lm.x, lm.y-52, 15, "#f87171");
-    }
-  }
+  for (const d of DUNGEONS) drawEntrance(d);
+  for (const lm of LANDMARKS) drawLandmark(lm);
 }
 function drawDungeonGround(){
   const def = G.dungeon.def, tile = 48;
+  // Vloer met hoogte-schakering + voegen (diepte in de tegels).
   for (let ty = 0; ty < DUNGEON_H/tile; ty++)
     for (let tx = 0; tx < DUNGEON_W/tile; tx++){
-      ctx.fillStyle = (tx+ty)%2===0 ? "#221d20" : "#1a1619";
+      const base = (tx+ty)%2===0 ? "#262027" : "#1c171b";
+      const hgt = terrainHeightAt(tx*tile*3, ty*tile*3);
+      ctx.fillStyle = shadeAny(base, elevationShade(hgt));
       ctx.fillRect(tx*tile, ty*tile, tile, tile);
+      ctx.fillStyle = "rgba(255,255,255,0.05)";
+      ctx.fillRect(tx*tile, ty*tile, tile, 3);
+      ctx.fillStyle = "rgba(0,0,0,0.35)";
+      ctx.fillRect(tx*tile, ty*tile+tile-4, tile, 4);
+      ctx.fillRect(tx*tile+tile-3, ty*tile, 3, tile);
     }
-  ctx.fillStyle = def.theme; ctx.globalAlpha = 0.14;
+  ctx.fillStyle = def.theme; ctx.globalAlpha = 0.12;
   ctx.fillRect(0, 0, DUNGEON_W, DUNGEON_H); ctx.globalAlpha = 1;
-  // Muren rondom + fakkels.
-  ctx.fillStyle = "#171a24";
-  ctx.fillRect(0,0,DUNGEON_W,44); ctx.fillRect(0,DUNGEON_H-44,DUNGEON_W,44);
-  ctx.fillRect(0,0,44,DUNGEON_H); ctx.fillRect(DUNGEON_W-44,0,44,DUNGEON_H);
-  ctx.fillStyle = "#3f465c";
-  ctx.fillRect(0,40,DUNGEON_W,6); ctx.fillRect(0,DUNGEON_H-46,DUNGEON_W,6);
-  ctx.fillRect(40,0,6,DUNGEON_H); ctx.fillRect(DUNGEON_W-46,0,6,DUNGEON_H);
-  for (const [fx,fy] of [[120,70],[DUNGEON_W-120,70],[120,DUNGEON_H-90],
-                         [DUNGEON_W-120,DUNGEON_H-90],[DUNGEON_W/2,70],
+  // Muren met diepte: noordmuur = hoge wand met bovenkap, zijmuren
+  // met binnenvlak, zuidmuur = lage voorkant waar je achter loopt.
+  ctx.fillStyle = "#12141d"; ctx.fillRect(0,0,DUNGEON_W,20); // kap
+  ctx.fillStyle = "#2c3247"; ctx.fillRect(0,20,DUNGEON_W,34); // wand
+  ctx.fillStyle = "rgba(255,255,255,0.10)"; ctx.fillRect(0,20,DUNGEON_W,4);
+  ctx.fillStyle = "rgba(0,0,0,0.55)"; ctx.fillRect(0,50,DUNGEON_W,10); // schaduw aan voet
+  for (let bx = 24; bx < DUNGEON_W; bx += 72){ // steenvoegen + steunberen
+    ctx.fillStyle = "rgba(0,0,0,0.4)"; ctx.fillRect(bx, 20, 3, 34);
+    drawExtrudedBox(bx+30, 14, 18, 42, 8, "#232838", "#454e68", "#12141d");
+  }
+  poly([[0,0],[52,54],[52,DUNGEON_H-54],[0,DUNGEON_H]], "#1d2130"); // west-binnenvlak
+  poly([[DUNGEON_W,0],[DUNGEON_W-52,54],[DUNGEON_W-52,DUNGEON_H-54],[DUNGEON_W,DUNGEON_H]], "#171b28");
+  ctx.fillStyle = "rgba(255,255,255,0.07)";
+  ctx.fillRect(48, 54, 4, DUNGEON_H-108);
+  ctx.fillStyle = "rgba(0,0,0,0.45)";
+  ctx.fillRect(DUNGEON_W-52, 54, 5, DUNGEON_H-108);
+  ctx.fillStyle = "#232838"; ctx.fillRect(0,DUNGEON_H-40,DUNGEON_W,40); // zuid-voorkant
+  ctx.fillStyle = "#454e68"; ctx.fillRect(0,DUNGEON_H-40,DUNGEON_W,7);
+  ctx.fillStyle = "rgba(0,0,0,0.5)"; ctx.fillRect(0,DUNGEON_H-12,DUNGEON_W,12);
+  // Fakkels met lichtkringen op vloer + wand.
+  for (const [fx,fy] of [[120,78],[DUNGEON_W-120,78],[120,DUNGEON_H-96],
+                         [DUNGEON_W-120,DUNGEON_H-96],[DUNGEON_W/2,78],
                          [120,DUNGEON_H/2],[DUNGEON_W-120,DUNGEON_H/2],
-                         [DUNGEON_W/2-320,70],[DUNGEON_W/2+320,70]]){
-    const fl = 1 + Math.sin(performance.now()/90 + fx)*0.18;
-    const glow = ctx.createRadialGradient(fx,fy,4,fx,fy,130*fl);
+                         [DUNGEON_W/2-320,78],[DUNGEON_W/2+320,78]]){
+    const glowR = torchGlowRadius(performance.now(), fx*0.01, 132);
+    const glow = ctx.createRadialGradient(fx,fy,4,fx,fy,glowR);
     glow.addColorStop(0,"rgba(255,170,60,0.5)");
     glow.addColorStop(1,"rgba(255,120,20,0)");
     ctx.fillStyle = glow;
-    ctx.beginPath(); ctx.arc(fx,fy,130*fl,0,Math.PI*2); ctx.fill();
-    ctx.fillStyle = "#8a5a2b"; ctx.fillRect(fx-3, fy, 6, 20);
-    ctx.fillStyle = "#ffb020";
-    ctx.beginPath(); ctx.ellipse(fx, fy-8, 7*fl, 12*fl, 0, 0, Math.PI*2); ctx.fill();
-    ctx.fillStyle = "#fff3c4";
-    ctx.beginPath(); ctx.ellipse(fx, fy-6, 3.5, 6*fl, 0, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(fx, fy+16, glowR, glowR*0.55, 0, 0, Math.PI*2); ctx.fill();
+    drawTorch(fx, fy+34, 0.95);
   }
-  // Zuilen (obstakels) + uitgang-portaal onderaan.
-  for (const o of DUNGEON_OBSTACLES){
-    drawShadow(o.x+o.w/2, o.y+o.h+8, o.w+26);
-    ctx.fillStyle = "#4b5268"; ctx.fillRect(o.x, o.y, o.w, o.h);
-    ctx.fillStyle = "#626b87"; ctx.fillRect(o.x, o.y, o.w, 14);
-    ctx.fillRect(o.x, o.y+o.h-14, o.w, 14);
-    ctx.fillStyle = def.theme; ctx.globalAlpha = 0.7;
-    ctx.fillRect(o.x+o.w/2-3, o.y+18, 6, Math.max(6,o.h-36)); ctx.globalAlpha = 1;
-    if (o.altar){ // altaar met kaarsen en bloedrode steen
-      ctx.fillStyle = "#292524"; ctx.fillRect(o.x-8, o.y-12, o.w+16, 14);
-      ctx.fillStyle = "#dc2626";
-      ctx.beginPath(); ctx.arc(o.x+o.w/2, o.y-24, 11, 0, Math.PI*2); ctx.fill();
-      drawTorch(o.x+16, o.y-6, 0.55); drawTorch(o.x+o.w-16, o.y-6, 0.55);
-    }
-  }
+  // Uitgang-portaal met traptreden.
   const ex = DUNGEON_W/2, ey = DUNGEON_H-70;
+  for (let i = 0; i < 3; i++){
+    ctx.fillStyle = ["#4b5268","#3d4356","#2f3444"][i];
+    ctx.beginPath();
+    ctx.ellipse(ex, ey+16+i*10, 56-i*8, 17-i*2, 0, 0, Math.PI*2); ctx.fill();
+  }
   const pulse = 0.5 + 0.3*Math.sin(performance.now()/240);
   ctx.fillStyle = "#7dd3fc"; ctx.globalAlpha = pulse;
   ctx.beginPath(); ctx.ellipse(ex, ey, 44, 26, 0, 0, Math.PI*2); ctx.fill();
@@ -3307,7 +3623,35 @@ function drawDungeonGround(){
        (G.dungeon.phase === "boss" ? " — BAAS!" :
         G.dungeon.phase === "done" ? " — voltooid 🏆" :
         " — golf " + Math.max(1,G.dungeon.wave) + "/" + def.waves),
-       DUNGEON_W/2, 92, 22, def.theme);
+       DUNGEON_W/2, 96, 22, def.theme);
+}
+// Zuil/altaar als 2.5D-object (in de y-sortering, dus erachter lopen
+// kan): slagschaduw, zijvlak, bovenvlak, kapiteel en voetstuk.
+function drawDungeonObstacle(o){
+  const def = G.dungeon.def;
+  drawCastShadow(o.x+o.w/2, o.y+o.h+6, o.w+22, 90);
+  drawExtrudedBox(o.x, o.y, o.w, o.h, 22, "#4b5268", "#7c86a3", "#2b3040");
+  ctx.fillStyle = "rgba(255,255,255,0.14)"; ctx.fillRect(o.x, o.y, 8, o.h);
+  ctx.fillStyle = "rgba(0,0,0,0.32)"; ctx.fillRect(o.x+o.w-10, o.y, 10, o.h);
+  drawExtrudedBox(o.x-5, o.y-8, o.w+10, 15, 22, "#626b87", "#98a2bd", "#343a4c");
+  drawExtrudedBox(o.x-5, o.y+o.h-13, o.w+10, 14, 22, "#626b87", "#7c86a3", "#343a4c");
+  ctx.fillStyle = def.theme; ctx.globalAlpha = 0.7;
+  ctx.fillRect(o.x+o.w/2-3, o.y+18, 6, Math.max(6,o.h-36)); ctx.globalAlpha = 1;
+  if (o.altar){ // altaar met traptreden, kaarsen en bloedrode steen
+    for (let i = 0; i < 2; i++){
+      ctx.fillStyle = ["#3d3833","#2e2a26"][i];
+      ctx.fillRect(o.x-14+i*6, o.y+o.h+2+i*10, o.w+28-i*12, 10);
+      ctx.fillStyle = "rgba(255,255,255,0.13)";
+      ctx.fillRect(o.x-14+i*6, o.y+o.h+2+i*10, o.w+28-i*12, 3);
+    }
+    drawExtrudedBox(o.x-8, o.y-14, o.w+16, 14, 16, "#292524", "#57534e", "#171412");
+    drawCastShadow(o.x+o.w/2, o.y-8, 26, 34);
+    ctx.fillStyle = "#dc2626";
+    ctx.beginPath(); ctx.arc(o.x+o.w/2, o.y-28, 11, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = "rgba(255,255,255,0.55)";
+    ctx.beginPath(); ctx.arc(o.x+o.w/2-4, o.y-32, 3.5, 0, Math.PI*2); ctx.fill();
+    drawTorch(o.x+16, o.y-4, 0.55); drawTorch(o.x+o.w-16, o.y-4, 0.55);
+  }
 }
 // Weer + dag/nacht als scherm-overlay (prestatie-veilig: vaste aantallen).
 function drawWeatherAndDayNight(){
@@ -3316,15 +3660,38 @@ function drawWeatherAndDayNight(){
     const v = Math.sin(i*127.1 + salt*311.7) * 43758.5453;
     return v - Math.floor(v);
   };
-  // Drijvende mistbanken (overal, ook in dungeons).
-  for (let i = 0; i < 5; i++){
-    const mx = ((rndAt(i,21)*ARENA_W + t*(14+i*4)) % (ARENA_W+420)) - 210;
-    const my = rndAt(i,22)*ARENA_H + Math.sin(t*0.4+i*2)*18;
-    const mg = ctx.createRadialGradient(mx,my,10,mx,my,210);
-    mg.addColorStop(0,"rgba(180,175,190,0.13)");
-    mg.addColorStop(1,"rgba(180,175,190,0)");
-    ctx.fillStyle = mg;
-    ctx.beginPath(); ctx.ellipse(mx,my,210,52,0,0,Math.PI*2); ctx.fill();
+  // Parallax-mist (v5.0): verre laag schuift traag mee met de camera,
+  // nabije laag sneller + groter; wolkenschaduwen drijven over de grond.
+  const cam = G ? G.cam : { x:0, y:0 };
+  for (let layer = 0; layer < 2; layer++){
+    const factor = layer === 0 ? 0.12 : 0.38; // ver / dichtbij
+    const off = parallaxOffset(cam.x, cam.y, factor);
+    const count = layer === 0 ? 4 : 3;
+    const alpha = layer === 0 ? 0.10 : 0.16;
+    const rad = layer === 0 ? 260 : 190;
+    for (let i = 0; i < count; i++){
+      const spanX = ARENA_W + rad*2, spanY = ARENA_H + 160;
+      const mx = ((rndAt(i+layer*7,21)*spanX + off.x + t*(10+i*3+layer*8)) % spanX + spanX) % spanX - rad;
+      const my = ((rndAt(i+layer*7,22)*spanY + off.y*0.6 + Math.sin(t*0.4+i*2)*16) % spanY + spanY) % spanY - 80;
+      const mg = ctx.createRadialGradient(mx,my,10,mx,my,rad);
+      mg.addColorStop(0,"rgba(180,175,190,"+alpha+")");
+      mg.addColorStop(1,"rgba(180,175,190,0)");
+      ctx.fillStyle = mg;
+      ctx.beginPath(); ctx.ellipse(mx,my,rad,rad*0.26,0,0,Math.PI*2); ctx.fill();
+    }
+  }
+  if (!G.dungeon){ // wolkenschaduwen (alleen buiten, trage parallax)
+    const off = parallaxOffset(cam.x, cam.y, 0.22);
+    for (let i = 0; i < 3; i++){
+      const spanX = ARENA_W + 700, spanY = ARENA_H + 420;
+      const mx = ((rndAt(i,31)*spanX + off.x + t*16) % spanX + spanX) % spanX - 350;
+      const my = ((rndAt(i,32)*spanY + off.y*0.7) % spanY + spanY) % spanY - 210;
+      const cg = ctx.createRadialGradient(mx,my,20,mx,my,330);
+      cg.addColorStop(0,"rgba(4,2,10,0.20)");
+      cg.addColorStop(1,"rgba(4,2,10,0)");
+      ctx.fillStyle = cg;
+      ctx.beginPath(); ctx.ellipse(mx,my,330,120,0,0,Math.PI*2); ctx.fill();
+    }
   }
   if (G.dungeon){
     ctx.fillStyle = "rgba(5,2,8,0.38)";
@@ -3569,35 +3936,66 @@ function drawInteractPrompt(){
 
 // Somberdorp (v4.0): donkere huisjes, plein, fakkels, NPC's, dagkist.
 function drawHouse(h){
-  if (!isOnScreen(h.x+h.w/2, h.y+h.h/2, G.cam, 220)) return;
-  drawShadow(h.x+h.w/2, h.y+h.h+10, h.w+30);
+  if (!isOnScreen(h.x+h.w/2, h.y+h.h/2, G.cam, 260)) return;
+  drawCastShadow(h.x+h.w/2, h.y+h.h+8, h.w+36, 130);
+  const depth = 34; // zijmuur-diepte (rechts, donker)
+  // Zijmuur + zij-dakvlak eerst (achter de voorkant).
+  poly([[h.x+h.w,h.y+30],[h.x+h.w+depth,h.y+8],[h.x+h.w+depth,h.y+h.h-22],
+        [h.x+h.w,h.y+h.h]], shadeAny(h.wall, 0.55));
+  poly([[h.x+h.w+14,h.y+34],[h.x+h.w/2,h.y-30],[h.x+h.w/2+depth,h.y-52],
+        [h.x+h.w+14+depth,h.y+12]], shadeAny(h.roof, 0.6));
+  poly([[h.x-14,h.y+34],[h.x+h.w/2,h.y-30],[h.x+h.w/2+depth,h.y-52],
+        [h.x-14+depth,h.y+12]], shadeAny(h.roof, 1.25));
+  // Voormuur met licht links / schaduw rechts + plint.
   ctx.fillStyle = h.wall; ctx.fillRect(h.x, h.y+26, h.w, h.h-26);
-  ctx.fillStyle = "rgba(0,0,0,0.10)"; ctx.fillRect(h.x+h.w-22, h.y+26, 22, h.h-26);
+  ctx.fillStyle = "rgba(255,255,255,0.10)"; ctx.fillRect(h.x, h.y+26, 26, h.h-26);
+  ctx.fillStyle = "rgba(0,0,0,0.24)"; ctx.fillRect(h.x+h.w-26, h.y+26, 26, h.h-26);
+  ctx.fillStyle = "rgba(0,0,0,0.4)"; ctx.fillRect(h.x, h.y+h.h-10, h.w, 10);
+  // Voordak: twee hellingen, links licht, rechts donker, nok-lijn.
   ctx.fillStyle = h.roof;
   ctx.beginPath();
   ctx.moveTo(h.x-14, h.y+34); ctx.lineTo(h.x+h.w/2, h.y-30);
   ctx.lineTo(h.x+h.w+14, h.y+34); ctx.closePath(); ctx.fill();
-  ctx.fillStyle = "rgba(255,255,255,0.10)";
+  ctx.fillStyle = "rgba(255,255,255,0.16)";
   ctx.beginPath();
   ctx.moveTo(h.x-14, h.y+34); ctx.lineTo(h.x+h.w/2, h.y-30);
   ctx.lineTo(h.x+h.w/2, h.y+34); ctx.closePath(); ctx.fill();
-  ctx.fillStyle = "#78716c"; ctx.fillRect(h.x+h.w-42, h.y-24, 18, 34); // schoorsteen
+  ctx.fillStyle = "rgba(0,0,0,0.30)";
+  ctx.beginPath();
+  ctx.moveTo(h.x+h.w/2, h.y-30); ctx.lineTo(h.x+h.w+14, h.y+34);
+  ctx.lineTo(h.x+h.w/2, h.y+34); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = "rgba(0,0,0,0.55)"; ctx.lineWidth = 4;
+  ctx.beginPath(); ctx.moveTo(h.x-14, h.y+36); ctx.lineTo(h.x+h.w+14, h.y+36); ctx.stroke();
+  // Schoorsteen als doos + rook.
+  drawExtrudedBox(h.x+h.w-42, h.y-26, 18, 36, 10, "#78716c", "#a8a29e", "#44403c");
   ctx.fillStyle = "rgba(160,155,165,0.4)";
   const puff = (performance.now()/900 + h.x) % 1;
-  ctx.beginPath(); ctx.arc(h.x+h.w-33, h.y-34-puff*26, 6+puff*7, 0, Math.PI*2); ctx.fill();
-  ctx.fillStyle = "#292524"; ctx.fillRect(h.x+h.w/2-15, h.y+h.h-48, 30, 48); // deur
+  ctx.beginPath(); ctx.arc(h.x+h.w-30, h.y-38-puff*26, 6+puff*7, 0, Math.PI*2); ctx.fill();
+  // Deur met kozijn-diepte + stoepje.
+  ctx.fillStyle = "#171210"; ctx.fillRect(h.x+h.w/2-18, h.y+h.h-52, 36, 52);
+  ctx.fillStyle = "#292524"; ctx.fillRect(h.x+h.w/2-15, h.y+h.h-48, 30, 48);
+  ctx.fillStyle = "rgba(255,255,255,0.10)"; ctx.fillRect(h.x+h.w/2-15, h.y+h.h-48, 6, 48);
   ctx.fillStyle = "#ffd94a"; ctx.fillRect(h.x+h.w/2+7, h.y+h.h-26, 4, 4);
+  ctx.fillStyle = "#57534e"; ctx.fillRect(h.x+h.w/2-24, h.y+h.h, 48, 8);
+  ctx.fillStyle = "rgba(255,255,255,0.15)"; ctx.fillRect(h.x+h.w/2-24, h.y+h.h, 48, 3);
   for (const wx of [h.x+18, h.x+h.w-42]){
+    ctx.fillStyle = "#171210"; ctx.fillRect(wx-3, h.y+45, 30, 30); // kozijn-schaduw
     ctx.fillStyle = "#f59e0b"; ctx.fillRect(wx, h.y+48, 24, 24); // warm raamlicht
+    ctx.fillStyle = "rgba(255,255,255,0.35)"; ctx.fillRect(wx+2, h.y+50, 8, 8);
     ctx.strokeStyle = "#292524"; ctx.lineWidth = 3; ctx.strokeRect(wx, h.y+48, 24, 24);
     ctx.beginPath(); ctx.moveTo(wx+12, h.y+48); ctx.lineTo(wx+12, h.y+72); ctx.stroke();
+    // Lichtkring op de grond onder het raam.
+    const wg = ctx.createRadialGradient(wx+12,h.y+h.h+4,2,wx+12,h.y+h.h+4,52);
+    wg.addColorStop(0,"rgba(255,170,60,0.20)"); wg.addColorStop(1,"rgba(255,120,20,0)");
+    ctx.fillStyle = wg;
+    ctx.beginPath(); ctx.ellipse(wx+12, h.y+h.h+4, 52, 20, 0, 0, Math.PI*2); ctx.fill();
   }
-  text(h.label, h.x+h.w/2, h.y-42, 16, "#fff");
+  text(h.label, h.x+h.w/2, h.y-62, 16, "#fff");
 }
 function drawNPC(n){
   if (!isOnScreen(n.x, n.y, G.cam, 140)) return;
   const bob = Math.sin(performance.now()/420 + n.x)*2;
-  drawShadow(n.x, n.y+26, 46);
+  drawCastShadow(n.x, n.y+26, 40, 62);
   ctx.fillStyle = n.color; // gewaad
   ctx.beginPath();
   ctx.moveTo(n.x-17, n.y+26); ctx.lineTo(n.x-11, n.y-12+bob);
@@ -3624,55 +4022,89 @@ function drawNPC(n){
          n.x+30, n.y-46+bb, 16, "#231a04");
   }
 }
-function drawVillage(){
+const VILLAGE_TORCHES = [[-260,-170],[260,-170],[-260,230],[260,230],[0,-300],[0,320]];
+function drawVillageGround(){
   if (!isOnScreen(VILLAGE.x, VILLAGE.y, G.cam, VILLAGE.r)) return;
-  // Plein + paden
-  ctx.fillStyle = "rgba(93,75,46,0.9)";
+  // Plein als verhoogd plateau: schaduwrand onder, lichte lip boven.
+  ctx.fillStyle = "rgba(0,0,0,0.35)";
+  ctx.beginPath(); ctx.ellipse(VILLAGE.x+8, VILLAGE.y+14, 306, 214, 0, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = "rgba(93,75,46,0.92)";
   ctx.beginPath(); ctx.ellipse(VILLAGE.x, VILLAGE.y, 300, 210, 0, 0, Math.PI*2); ctx.fill();
-  ctx.fillStyle = "rgba(82,66,40,0.85)";
+  ctx.strokeStyle = "rgba(255,230,170,0.20)"; ctx.lineWidth = 4;
+  ctx.beginPath(); ctx.ellipse(VILLAGE.x, VILLAGE.y, 300, 210, 0, Math.PI, Math.PI*1.85); ctx.stroke();
+  ctx.strokeStyle = "rgba(0,0,0,0.4)";
+  ctx.beginPath(); ctx.ellipse(VILLAGE.x, VILLAGE.y, 300, 210, 0, Math.PI*0.1, Math.PI*0.9); ctx.stroke();
+  // Paden met stoepranden.
+  ctx.fillStyle = "rgba(82,66,40,0.88)";
   ctx.fillRect(VILLAGE.x-VILLAGE.r, VILLAGE.y-34, VILLAGE.r*2, 68);
   ctx.fillRect(VILLAGE.x-34, VILLAGE.y-VILLAGE.r, 68, VILLAGE.r*2);
+  ctx.fillStyle = "rgba(255,230,170,0.16)";
+  ctx.fillRect(VILLAGE.x-VILLAGE.r, VILLAGE.y-34, VILLAGE.r*2, 4);
+  ctx.fillRect(VILLAGE.x-34, VILLAGE.y-VILLAGE.r, 4, VILLAGE.r*2);
+  ctx.fillStyle = "rgba(0,0,0,0.35)";
+  ctx.fillRect(VILLAGE.x-VILLAGE.r, VILLAGE.y+29, VILLAGE.r*2, 5);
+  ctx.fillRect(VILLAGE.x+29, VILLAGE.y-VILLAGE.r, 5, VILLAGE.r*2);
   // Veilige-zone-ring
   ctx.strokeStyle = "rgba(217,164,65,0.4)"; ctx.lineWidth = 4;
   ctx.setLineDash([18, 14]);
   ctx.beginPath(); ctx.arc(VILLAGE.x, VILLAGE.y, VILLAGE.r, 0, Math.PI*2); ctx.stroke();
   ctx.setLineDash([]);
-  // Hekjes rond het plein (met openingen op de paden)
-  ctx.fillStyle = "#292524";
+  // Hekjes rond het plein (paaltjes met schaduwkant + slagschaduw)
   for (let a = 0; a < Math.PI*2; a += 0.09){
     const deg = a*180/Math.PI;
     if ([0,90,180,270].some(d=>Math.abs(((deg-d+540)%360)-180) > 168)) continue;
     const fx = VILLAGE.x + Math.cos(a)*430, fy = VILLAGE.y + Math.sin(a)*350;
-    ctx.fillRect(fx-3, fy-16, 6, 24);
+    if (!isOnScreen(fx, fy, G.cam, 60)) continue;
+    drawCastShadow(fx, fy+8, 10, 22);
+    ctx.fillStyle = "#3d3833"; ctx.fillRect(fx-3, fy-16, 6, 24);
+    ctx.fillStyle = "#6b645c"; ctx.fillRect(fx-3, fy-16, 2, 24);
+    ctx.fillStyle = "#292524"; ctx.fillRect(fx+1, fy-16, 2, 24);
   }
-  // Fontein/put in het midden
-  drawShadow(VILLAGE.x, VILLAGE.y+22, 110);
+}
+function drawVillageFountain(){
+  drawCastShadow(VILLAGE.x, VILLAGE.y+24, 112, 52);
+  ctx.fillStyle = "#6b645c"; // zijwand van het bassin
+  ctx.fillRect(VILLAGE.x-52, VILLAGE.y+2, 104, 14);
+  ctx.beginPath(); ctx.ellipse(VILLAGE.x, VILLAGE.y+16, 52, 18, 0, 0, Math.PI); ctx.fill();
   ctx.fillStyle = "#a8a29e";
-  ctx.beginPath(); ctx.ellipse(VILLAGE.x, VILLAGE.y+8, 52, 20, 0, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(VILLAGE.x, VILLAGE.y+4, 52, 20, 0, 0, Math.PI*2); ctx.fill();
   ctx.fillStyle = "#7f1d1d";
-  ctx.beginPath(); ctx.ellipse(VILLAGE.x, VILLAGE.y+4, 42, 14, 0, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(VILLAGE.x, VILLAGE.y+2, 42, 14, 0, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = "rgba(255,255,255,0.22)";
+  ctx.beginPath(); ctx.ellipse(VILLAGE.x-13, VILLAGE.y-2, 18, 5, -0.3, 0, Math.PI*2); ctx.fill();
+  drawExtrudedBox(VILLAGE.x-8, VILLAGE.y-20, 16, 22, 8, "#78716c", "#b5aea4", "#44403c");
   ctx.fillStyle = "rgba(248,113,113,0.75)";
   const jet = 30 + Math.sin(performance.now()/170)*6;
-  ctx.fillRect(VILLAGE.x-3, VILLAGE.y-jet, 6, jet);
-  ctx.beginPath(); ctx.arc(VILLAGE.x, VILLAGE.y-jet, 9, 0, Math.PI*2); ctx.fill();
-  // Fakkels rond het plein
-  for (const [lx,ly] of [[-260,-170],[260,-170],[-260,230],[260,230],[0,-300],[0,320]])
-    drawTorch(VILLAGE.x+lx, VILLAGE.y+ly, 1.15);
-  for (const h of VILLAGE_HOUSES) drawHouse(h);
-  // Dagelijkse bonus-kist
-  {
-    const c = DAILY_CHEST, ready = canClaimDaily(SAVE, todayStr());
-    drawShadow(c.x, c.y+16, 56);
-    ctx.fillStyle = ready ? "#8a5a2b" : "#6b7280"; ctx.fillRect(c.x-27, c.y-12, 54, 30);
-    ctx.fillStyle = ready ? "#a9743f" : "#4b5563"; ctx.fillRect(c.x-27, c.y-25, 54, 15);
-    ctx.fillStyle = "#ffd94a"; ctx.fillRect(c.x-4, c.y-15, 8, 17);
-    if (ready && Math.sin(performance.now()/220) > 0) text("✨", c.x+32, c.y-26, 19, "#fde047");
-    text("🎁 Dagkist" + (ready ? "" : " ✓"), c.x, c.y-42, 15, ready ? "#ffd94a" : "#94a3b8");
-  }
-  // Dorpsbord
+  ctx.fillRect(VILLAGE.x-3, VILLAGE.y-18-jet, 6, jet);
+  ctx.beginPath(); ctx.arc(VILLAGE.x, VILLAGE.y-18-jet, 9, 0, Math.PI*2); ctx.fill();
+}
+function drawDailyChest(){
+  const c = DAILY_CHEST, ready = canClaimDaily(SAVE, todayStr());
+  drawCastShadow(c.x, c.y+18, 58, 42);
+  drawExtrudedBox(c.x-27, c.y-12, 54, 30, 15,
+    ready ? "#8a5a2b" : "#6b7280", ready ? "#b07a3f" : "#9ca3af",
+    ready ? "#4a3421" : "#374151");
+  drawExtrudedBox(c.x-27, c.y-27, 54, 15, 15,
+    ready ? "#a9743f" : "#4b5563", ready ? "#d9a441" : "#6b7280",
+    ready ? "#6d4c2f" : "#1f2937");
+  ctx.fillStyle = "#ffd94a"; ctx.fillRect(c.x-4, c.y-15, 8, 17);
+  if (ready && Math.sin(performance.now()/220) > 0) text("✨", c.x+36, c.y-32, 19, "#fde047");
+  text("🎁 Dagkist" + (ready ? "" : " ✓"), c.x, c.y-48, 15, ready ? "#ffd94a" : "#94a3b8");
+}
+function drawVillageSign(){
+  drawCastShadow(VILLAGE.x, VILLAGE.y-384, 16, 52);
   ctx.fillStyle = "#292524"; ctx.fillRect(VILLAGE.x-4, VILLAGE.y-430, 8, 44);
+  ctx.fillStyle = "#57534e"; ctx.fillRect(VILLAGE.x-4, VILLAGE.y-430, 3, 44);
   panel(VILLAGE.x-130, VILLAGE.y-478, 260, 52, "#d9a441");
   text("🏚️ Somberdorp — veilig", VILLAGE.x, VILLAGE.y-444, 19, "#ffd94a");
+}
+function drawVillage(){
+  drawVillageGround();
+  drawVillageFountain();
+  for (const [lx,ly] of VILLAGE_TORCHES) drawTorch(VILLAGE.x+lx, VILLAGE.y+ly, 1.15);
+  for (const h of VILLAGE_HOUSES) drawHouse(h);
+  drawDailyChest();
+  drawVillageSign();
   for (const n of NPCS) drawNPC(n);
 }
 function drawTalkBubble(){
@@ -3728,6 +4160,143 @@ function drawShop(){
        ARENA_W/2, 600, 18, "#fff");
 }
 
+// Vijand tekenen (in de y-sortering; hop = voetschaduw schaalt mee).
+function drawEnemy(e){
+    if (!isOnScreen(e.x, e.y, G.cam, 110)) return;
+    const hop = Math.abs(Math.sin(e.anim*5.2)) * (e.kind==="elite" ? 7 : 9);
+    if (e.kind==="elite"){
+      // Bloedrode aura met pulserende ringen en vonken.
+      const pulse = 1 + Math.sin(performance.now()/180)*0.08;
+      const glow = ctx.createRadialGradient(e.x,e.y,8,e.x,e.y,e.r*2.3*pulse);
+      glow.addColorStop(0,"rgba(220,38,38,0.42)");
+      glow.addColorStop(0.6,"rgba(124,45,18,0.22)");
+      glow.addColorStop(1,"rgba(124,45,18,0)");
+      ctx.fillStyle = glow;
+      ctx.beginPath(); ctx.arc(e.x,e.y,e.r*2.3*pulse,0,Math.PI*2); ctx.fill();
+      ctx.strokeStyle = "rgba(220,38,38,0.75)"; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(e.x,e.y,e.r*1.55*pulse,0,Math.PI*2); ctx.stroke();
+      for (let i=0;i<6;i++){
+        const a = performance.now()/420 + i*Math.PI/3;
+        ctx.fillStyle = i%2 ? "#f59e0b" : "#dc2626";
+        ctx.fillRect(e.x+Math.cos(a)*e.r*1.7-2, e.y+Math.sin(a)*e.r*1.25-2, 4, 4);
+      }
+    }
+    // Hop met squash & stretch: uitrekken in de lucht, plat bij landing.
+    const hopPhase = Math.sin(e.anim*5.2);
+    const squash = e.stun>0 ? 0 : (hopPhase > 0.85 ? 0.14 : -hopPhase*0.07);
+    // Knipperen: kort de ogen dicht, elk monster op eigen ritme.
+    const blink = ((performance.now()/1000 + (e.blinkSeed||0)) % 3.4) < 0.12;
+    drawSprite(e.kind, e.x, e.y, e.r*3.0*(e.scale||1), e.flip, e.flash>0,
+               e.anim, e.stun<=0, hop,
+               { blink, shiny:!!e.shiny, squash,
+                 tilt:e.flash>0 ? (e.flip?0.12:-0.12) : 0 });
+    if (e.shiny){ // vervloekt: bloedrode sprankels + aura-ring
+      ctx.strokeStyle = "rgba(220,38,38,0.8)"; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.ellipse(e.x, e.y+12, e.r*1.15, e.r*0.45, 0, 0, Math.PI*2);
+      ctx.stroke();
+      const tw = performance.now()/160 + (e.blinkSeed||0)*7;
+      ctx.fillStyle = "#ef4444";
+      for (let i=0;i<3;i++){
+        const a = tw + i*2.1;
+        const sx2 = e.x + Math.cos(a)*e.r*1.25, sy2 = e.y - hop + Math.sin(a)*e.r*0.8;
+        ctx.fillRect(sx2-1.5, sy2-5, 3, 10);
+        ctx.fillRect(sx2-5, sy2-1.5, 10, 3);
+      }
+    }
+    if (e.frozen > 0){
+      ctx.fillStyle = "rgba(125,211,252,0.38)";
+      ctx.beginPath(); ctx.arc(e.x, e.y-hop, e.r*1.25, 0, Math.PI*2); ctx.fill();
+      ctx.strokeStyle = "rgba(224,242,254,0.9)"; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.arc(e.x, e.y-hop, e.r*1.25, 0, Math.PI*2); ctx.stroke();
+      text("❄", e.x, e.y-e.r-16-hop, 16, "#e0f2fe");
+    } else if (e.stun > 0){
+      text("💫", e.x, e.y-e.r-14-hop, 16, "#fde047");
+    }
+    if (e.variantColor && !e.shiny){ // zone-variant-ring
+      ctx.strokeStyle = e.variantColor; ctx.lineWidth = 2.5;
+      ctx.globalAlpha = 0.75;
+      ctx.beginPath(); ctx.ellipse(e.x, e.y+12, e.r*1.05, e.r*0.42, 0, 0, Math.PI*2);
+      ctx.stroke(); ctx.globalAlpha = 1;
+    }
+    if (e.kind==="elite" || e.boss){
+      text((e.boss ? "👑 " : "⭐ ") + (e.bossName || e.eliteName || ENEMIES.elite.name),
+           e.x, e.y-e.r-30-hop, 16, "#f87171");
+      bar(e.x-40, e.y-e.r-24-hop, 80, 8, e.hp/e.maxHP, "#dc2626");
+    } else {
+      if (e.variantName && e.hp < e.maxHP)
+        text(e.variantName, e.x, e.y-e.r-18-hop, 12, e.variantColor || "#fff");
+      if (e.hp < e.maxHP) bar(e.x-16, e.y-e.r-12-hop, 32, 4, e.hp/e.maxHP, "#dc2626");
+    }
+}
+// Dood-animatie: monster krimpt weg en lost op in sterretjes.
+function drawDeath(dth){
+    const f = dth.t/dth.life;
+    drawSprite(dth.kind, dth.x, dth.y - f*26, dth.r*3.0*dth.scale*(1-f*0.55),
+               dth.flip, false, 0, false, f*20,
+               { shiny:dth.shiny, alpha:1-f, squash:f*0.3, tilt:f*0.5*(dth.flip?-1:1) });
+    ctx.fillStyle = "#d9a441";
+    for (let i=0;i<5;i++){
+      const a = i*1.26 + dth.t*7, rr = 14 + f*44;
+      const sx2 = dth.x + Math.cos(a)*rr, sy2 = dth.y - f*30 + Math.sin(a)*rr*0.55;
+      ctx.globalAlpha = 1-f;
+      ctx.fillRect(sx2-1.5, sy2-5, 3, 10);
+      ctx.fillRect(sx2-5, sy2-1.5, 10, 3);
+    }
+    ctx.globalAlpha = 1;
+}
+function drawPlayer(){
+  const p = G.player;
+// Held met outfit en wapen (in de y-sortering; loop-hop met
+// schalende voetschaduw, v5.0). (v2.5: groter, gedetailleerder,
+  // loopanimatie, richtarm naar het doel, terugslag bij schieten).
+  const recoil = G.muzzle > 0 ? 2.5 : 0;
+  const px2 = p.x - Math.cos(G.aimAngle)*recoil;
+  const py2 = p.y - Math.sin(G.aimAngle)*recoil*0.5;
+  if (G.levelGlow > 0){ // gouden level-up-gloed
+    const lf = Math.min(1, G.levelGlow/1.2);
+    const glow2 = ctx.createRadialGradient(px2,py2,6,px2,py2,86);
+    glow2.addColorStop(0,"rgba(253,224,71,"+(0.5*lf)+")");
+    glow2.addColorStop(1,"rgba(253,224,71,0)");
+    ctx.fillStyle = glow2;
+    ctx.beginPath(); ctx.arc(px2,py2,86,0,Math.PI*2); ctx.fill();
+    ctx.strokeStyle = "rgba(253,224,71,"+(0.8*lf)+")"; ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.ellipse(px2, py2+44, 34+(1-lf)*30, 11+(1-lf)*9, 0, 0, Math.PI*2);
+    ctx.stroke();
+  }
+  const pHop = p.moving ? Math.abs(Math.sin(p.anim*9)) * 5 : 0;
+  drawOutfit(p, px2, py2 - pHop*0.5);
+  const pBlink = ((performance.now()/1000) % 3.8) < 0.12;
+  const pFlash = p.hurt > 0 && Math.floor(performance.now()/70) % 2 === 0;
+  drawSprite(G.cls, px2, py2, 72, p.flip, pFlash, p.anim, p.moving, pHop,
+             { blink:pBlink });
+  drawClothingOver(p, px2, py2 - pHop);
+  // Arm: gericht op het doel, of omhoog in de gooi-pose.
+  const handX = px2 + Math.cos(G.aimAngle)*20;
+  const handY = py2 + 8 + Math.sin(G.aimAngle)*11;
+  const throwArm = G.throwPose > 0;
+  const armX = throwArm ? px2 + (p.flip?-16:16) : handX;
+  const armY = throwArm ? py2 - 34 : handY;
+  ctx.strokeStyle = SPRITES[G.cls].pal.J; ctx.lineWidth = 9; ctx.lineCap = "round";
+  ctx.beginPath(); ctx.moveTo(px2 + (p.flip?-8:8), py2 - 2);
+  ctx.lineTo(armX, armY); ctx.stroke();
+  ctx.fillStyle = SPRITES[G.cls].pal.S;
+  ctx.beginPath(); ctx.arc(armX, armY, 5, 0, Math.PI*2); ctx.fill();
+  if (G.clothing.handen){ // handschoen aan de hand
+    ctx.fillStyle = G.clothing.handen.rarity.color;
+    ctx.beginPath(); ctx.arc(armX, armY, 6.5, 0, Math.PI*2); ctx.fill();
+  }
+  if (!throwArm) drawWeapon(G.weapon, handX, handY, G.aimAngle);
+  if (G.muzzle > 0 && !throwArm){
+    const mx = px2 + Math.cos(G.aimAngle)*48, my = py2 + 8 + Math.sin(G.aimAngle)*17;
+    ctx.fillStyle="#ffd94a";
+    ctx.save(); ctx.translate(mx,my); ctx.rotate(G.aimAngle);
+    ctx.beginPath();
+    ctx.moveTo(0,-6); ctx.lineTo(16,0); ctx.lineTo(0,6); ctx.lineTo(4,0);
+    ctx.closePath(); ctx.fill(); ctx.restore();
+  }
+}
+
 function drawGame(){
   ctx.save();
   if (G.shake > 0.2)
@@ -3735,8 +4304,7 @@ function drawGame(){
   ctx.translate(-G.cam.x, -G.cam.y);
   const decor = G.dungeon ? [] : visibleDecor().filter(it=>!inVillage(it.x,it.y));
   if (G.dungeon) drawDungeonGround();
-  else { drawWorldGround(); drawVillage(); drawEntrancesAndLandmarks(); drawQuestObject(); }
-  for (const it of decor) if (it.y <= G.player.y) drawDecorItem(it);
+  else { drawWorldGround(); drawVillageGround(); drawQuestObject(); }
   const p = G.player;
   // Drops (v4.0): loot met naam-label in zeldzaamheidskleur op de grond,
   // goud-stapels, rode levensdrankjes en XP-sterretjes (zonder label).
@@ -3833,90 +4401,44 @@ function drawGame(){
     ctx.beginPath(); ctx.arc(mf.x, mf.y, mf.r, 0, Math.PI*2); ctx.stroke();
     text("🧲", mf.x, mf.y-10, 26, "#e9d5ff");
   }
-  // Vijanden (alleen zichtbare tekenen = prestatie)
-  for (const e of G.enemies){
-    if (!isOnScreen(e.x, e.y, G.cam, 110)) continue;
-    const hop = Math.abs(Math.sin(e.anim*5.2)) * (e.kind==="elite" ? 7 : 9);
-    if (e.kind==="elite"){
-      // Bloedrode aura met pulserende ringen en vonken.
-      const pulse = 1 + Math.sin(performance.now()/180)*0.08;
-      const glow = ctx.createRadialGradient(e.x,e.y,8,e.x,e.y,e.r*2.3*pulse);
-      glow.addColorStop(0,"rgba(220,38,38,0.42)");
-      glow.addColorStop(0.6,"rgba(124,45,18,0.22)");
-      glow.addColorStop(1,"rgba(124,45,18,0)");
-      ctx.fillStyle = glow;
-      ctx.beginPath(); ctx.arc(e.x,e.y,e.r*2.3*pulse,0,Math.PI*2); ctx.fill();
-      ctx.strokeStyle = "rgba(220,38,38,0.75)"; ctx.lineWidth = 3;
-      ctx.beginPath(); ctx.arc(e.x,e.y,e.r*1.55*pulse,0,Math.PI*2); ctx.stroke();
-      for (let i=0;i<6;i++){
-        const a = performance.now()/420 + i*Math.PI/3;
-        ctx.fillStyle = i%2 ? "#f59e0b" : "#dc2626";
-        ctx.fillRect(e.x+Math.cos(a)*e.r*1.7-2, e.y+Math.sin(a)*e.r*1.25-2, 4, 4);
-      }
+  // 2.5D y-sortering (v5.0): decor, huizen, NPC's, ingangen, zuilen,
+  // vijanden en held in één queue op voeten-y — achter objecten lopen
+  // kan nu echt (boom/huis/zuil vóór je dekt je af, erachter niet).
+  const queue = [];
+  if (!G.dungeon){
+    for (const it of decor)
+      if (isOnScreen(it.x, it.y, G.cam, 150))
+        queue.push({ y: it.y + 14*it.s, draw: ()=>drawDecorItem(it) });
+    if (isOnScreen(VILLAGE.x, VILLAGE.y, G.cam, VILLAGE.r + 200)){
+      queue.push({ y: VILLAGE.y + 24, draw: drawVillageFountain });
+      for (const [lx,ly] of VILLAGE_TORCHES)
+        queue.push({ y: VILLAGE.y + ly + 8,
+                     draw: ()=>drawTorch(VILLAGE.x+lx, VILLAGE.y+ly, 1.15) });
+      for (const h of VILLAGE_HOUSES)
+        queue.push({ y: h.y + h.h, draw: ()=>drawHouse(h) });
+      queue.push({ y: DAILY_CHEST.y + 18, draw: drawDailyChest });
+      queue.push({ y: VILLAGE.y - 384, draw: drawVillageSign });
+      for (const n of NPCS)
+        queue.push({ y: n.y + 26, draw: ()=>drawNPC(n) });
     }
-    // Hop met squash & stretch: uitrekken in de lucht, plat bij landing.
-    const hopPhase = Math.sin(e.anim*5.2);
-    const squash = e.stun>0 ? 0 : (hopPhase > 0.85 ? 0.14 : -hopPhase*0.07);
-    // Knipperen: kort de ogen dicht, elk monster op eigen ritme.
-    const blink = ((performance.now()/1000 + (e.blinkSeed||0)) % 3.4) < 0.12;
-    drawSprite(e.kind, e.x, e.y, e.r*3.0*(e.scale||1), e.flip, e.flash>0,
-               e.anim, e.stun<=0, hop,
-               { blink, shiny:!!e.shiny, squash,
-                 tilt:e.flash>0 ? (e.flip?0.12:-0.12) : 0 });
-    if (e.shiny){ // vervloekt: bloedrode sprankels + aura-ring
-      ctx.strokeStyle = "rgba(220,38,38,0.8)"; ctx.lineWidth = 2.5;
-      ctx.beginPath(); ctx.ellipse(e.x, e.y+12, e.r*1.15, e.r*0.45, 0, 0, Math.PI*2);
-      ctx.stroke();
-      const tw = performance.now()/160 + (e.blinkSeed||0)*7;
-      ctx.fillStyle = "#ef4444";
-      for (let i=0;i<3;i++){
-        const a = tw + i*2.1;
-        const sx2 = e.x + Math.cos(a)*e.r*1.25, sy2 = e.y - hop + Math.sin(a)*e.r*0.8;
-        ctx.fillRect(sx2-1.5, sy2-5, 3, 10);
-        ctx.fillRect(sx2-5, sy2-1.5, 10, 3);
-      }
-    }
-    if (e.frozen > 0){
-      ctx.fillStyle = "rgba(125,211,252,0.38)";
-      ctx.beginPath(); ctx.arc(e.x, e.y-hop, e.r*1.25, 0, Math.PI*2); ctx.fill();
-      ctx.strokeStyle = "rgba(224,242,254,0.9)"; ctx.lineWidth = 2.5;
-      ctx.beginPath(); ctx.arc(e.x, e.y-hop, e.r*1.25, 0, Math.PI*2); ctx.stroke();
-      text("❄", e.x, e.y-e.r-16-hop, 16, "#e0f2fe");
-    } else if (e.stun > 0){
-      text("💫", e.x, e.y-e.r-14-hop, 16, "#fde047");
-    }
-    if (e.variantColor && !e.shiny){ // zone-variant-ring
-      ctx.strokeStyle = e.variantColor; ctx.lineWidth = 2.5;
-      ctx.globalAlpha = 0.75;
-      ctx.beginPath(); ctx.ellipse(e.x, e.y+12, e.r*1.05, e.r*0.42, 0, 0, Math.PI*2);
-      ctx.stroke(); ctx.globalAlpha = 1;
-    }
-    if (e.kind==="elite" || e.boss){
-      text((e.boss ? "👑 " : "⭐ ") + (e.bossName || e.eliteName || ENEMIES.elite.name),
-           e.x, e.y-e.r-30-hop, 16, "#f87171");
-      bar(e.x-40, e.y-e.r-24-hop, 80, 8, e.hp/e.maxHP, "#dc2626");
-    } else {
-      if (e.variantName && e.hp < e.maxHP)
-        text(e.variantName, e.x, e.y-e.r-18-hop, 12, e.variantColor || "#fff");
-      if (e.hp < e.maxHP) bar(e.x-16, e.y-e.r-12-hop, 32, 4, e.hp/e.maxHP, "#dc2626");
-    }
+    for (const d of DUNGEONS)
+      if (isOnScreen(d.x, d.y, G.cam, 220))
+        queue.push({ y: d.y + 40, draw: ()=>drawEntrance(d) });
+    for (const lm of LANDMARKS)
+      if (isOnScreen(lm.x, lm.y, G.cam, 160) &&
+          !(lm.kind === "kist" && G.landmarksClaimed[lm.id]))
+        queue.push({ y: lm.y + 20, draw: ()=>drawLandmark(lm) });
+  } else {
+    for (const o of DUNGEON_OBSTACLES)
+      queue.push({ y: o.y + o.h, draw: ()=>drawDungeonObstacle(o) });
   }
-  // Dood-animaties: monster krimpt weg en lost op in sterretjes.
-  for (const dth of G.deaths){
-    const f = dth.t/dth.life;
-    drawSprite(dth.kind, dth.x, dth.y - f*26, dth.r*3.0*dth.scale*(1-f*0.55),
-               dth.flip, false, 0, false, f*20,
-               { shiny:dth.shiny, alpha:1-f, squash:f*0.3, tilt:f*0.5*(dth.flip?-1:1) });
-    ctx.fillStyle = "#d9a441";
-    for (let i=0;i<5;i++){
-      const a = i*1.26 + dth.t*7, rr = 14 + f*44;
-      const sx2 = dth.x + Math.cos(a)*rr, sy2 = dth.y - f*30 + Math.sin(a)*rr*0.55;
-      ctx.globalAlpha = 1-f;
-      ctx.fillRect(sx2-1.5, sy2-5, 3, 10);
-      ctx.fillRect(sx2-5, sy2-1.5, 10, 3);
-    }
-    ctx.globalAlpha = 1;
-  }
+  for (const e of G.enemies)
+    if (isOnScreen(e.x, e.y, G.cam, 130))
+      queue.push({ y: e.y + 14, draw: ()=>drawEnemy(e) });
+  for (const dth of G.deaths)
+    queue.push({ y: dth.y + 10, draw: ()=>drawDeath(dth) });
+  queue.push({ y: p.y + 30, draw: drawPlayer });
+  for (const item of sortByDepth(queue)) item.draw();
   // Bliksem (kettingkogels) en railgun-stralen
   for (const b of G.bolts){
     if (b.rail){
@@ -3943,7 +4465,9 @@ function drawGame(){
   // Vliegende handgranaten: schaduw + doelring op de grond, granaat
   // in een boog erboven (groen bolletje met pin, cluster = kleiner).
   for (const gr of G.grenades){
-    drawShadow(gr.x, gr.ty + (gr.y - (gr.sy+(gr.ty-gr.sy)*Math.min(1,gr.t/gr.dur)))*0 + 8, gr.cluster?16:24);
+    const gf = Math.min(1, gr.t/gr.dur);
+    const gpos = grenadeGroundPos(gr, gf);
+    drawShadow(gpos.x, gpos.y + 8, gr.cluster?20:30, grenadeArcHeight(gf));
     ctx.strokeStyle = "rgba(255,176,32,0.75)"; ctx.lineWidth = 2.5;
     ctx.setLineDash([6,5]);
     ctx.beginPath(); ctx.arc(gr.tx, gr.ty, gr.cluster?34:52, 0, Math.PI*2); ctx.stroke();
@@ -3959,8 +4483,16 @@ function drawGame(){
     ctx.beginPath(); ctx.arc(5, -gr2-6, 4, 0, Math.PI*2); ctx.stroke();
     ctx.restore();
   }
-  // Projectielen tekenen: tracers, raketten en plasma-bollen
+  // Projectielen tekenen: tracers, raketten en plasma-bollen,
+  // elk met grondschaduw onder de vlieghoogte (v5.0).
   for (const pr of G.projectiles){
+    const pHeight = pr.weaponId === "raketwerper" ? 52 :
+                    pr.weaponId === "plasma" ? 44 : 30;
+    const psh = projectileShadow(pr.x, pr.y, pHeight);
+    ctx.fillStyle = "rgba(0,0,0," + psh.alpha + ")";
+    ctx.beginPath();
+    ctx.ellipse(psh.x, psh.y, psh.w/2, psh.w/6, 0, 0, Math.PI*2);
+    ctx.fill();
     if (pr.weaponId === "raketwerper"){
       ctx.save(); ctx.translate(pr.x,pr.y);
       ctx.rotate(Math.atan2(pr.vy,pr.vx));
@@ -3980,60 +4512,12 @@ function drawGame(){
       ctx.fillStyle="#fff"; ctx.fillRect(pr.x-1.5, pr.y-1.5, 3, 3);
     }
   }
-  // Held met outfit en wapen (v2.5: groter, gedetailleerder,
-  // loopanimatie, richtarm naar het doel, terugslag bij schieten).
-  const recoil = G.muzzle > 0 ? 2.5 : 0;
-  const px2 = p.x - Math.cos(G.aimAngle)*recoil;
-  const py2 = p.y - Math.sin(G.aimAngle)*recoil*0.5;
-  if (G.levelGlow > 0){ // gouden level-up-gloed
-    const lf = Math.min(1, G.levelGlow/1.2);
-    const glow2 = ctx.createRadialGradient(px2,py2,6,px2,py2,86);
-    glow2.addColorStop(0,"rgba(253,224,71,"+(0.5*lf)+")");
-    glow2.addColorStop(1,"rgba(253,224,71,0)");
-    ctx.fillStyle = glow2;
-    ctx.beginPath(); ctx.arc(px2,py2,86,0,Math.PI*2); ctx.fill();
-    ctx.strokeStyle = "rgba(253,224,71,"+(0.8*lf)+")"; ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.ellipse(px2, py2+44, 34+(1-lf)*30, 11+(1-lf)*9, 0, 0, Math.PI*2);
-    ctx.stroke();
-  }
-  drawOutfit(p, px2, py2);
-  const pBlink = ((performance.now()/1000) % 3.8) < 0.12;
-  const pFlash = p.hurt > 0 && Math.floor(performance.now()/70) % 2 === 0;
-  drawSprite(G.cls, px2, py2, 72, p.flip, pFlash, p.anim, p.moving, 0,
-             { blink:pBlink });
-  drawClothingOver(p, px2, py2);
-  // Arm: gericht op het doel, of omhoog in de gooi-pose.
-  const handX = px2 + Math.cos(G.aimAngle)*20;
-  const handY = py2 + 8 + Math.sin(G.aimAngle)*11;
-  const throwArm = G.throwPose > 0;
-  const armX = throwArm ? px2 + (p.flip?-16:16) : handX;
-  const armY = throwArm ? py2 - 34 : handY;
-  ctx.strokeStyle = SPRITES[G.cls].pal.J; ctx.lineWidth = 9; ctx.lineCap = "round";
-  ctx.beginPath(); ctx.moveTo(px2 + (p.flip?-8:8), py2 - 2);
-  ctx.lineTo(armX, armY); ctx.stroke();
-  ctx.fillStyle = SPRITES[G.cls].pal.S;
-  ctx.beginPath(); ctx.arc(armX, armY, 5, 0, Math.PI*2); ctx.fill();
-  if (G.clothing.handen){ // handschoen aan de hand
-    ctx.fillStyle = G.clothing.handen.rarity.color;
-    ctx.beginPath(); ctx.arc(armX, armY, 6.5, 0, Math.PI*2); ctx.fill();
-  }
-  if (!throwArm) drawWeapon(G.weapon, handX, handY, G.aimAngle);
-  if (G.muzzle > 0 && !throwArm){
-    const mx = px2 + Math.cos(G.aimAngle)*48, my = py2 + 8 + Math.sin(G.aimAngle)*17;
-    ctx.fillStyle="#ffd94a";
-    ctx.save(); ctx.translate(mx,my); ctx.rotate(G.aimAngle);
-    ctx.beginPath();
-    ctx.moveTo(0,-6); ctx.lineTo(16,0); ctx.lineTo(0,6); ctx.lineTo(4,0);
-    ctx.closePath(); ctx.fill(); ctx.restore();
-  }
   // Deeltjes
   for (const pt of G.particles){
     ctx.globalAlpha = 1 - pt.t/pt.life; ctx.fillStyle = pt.color;
     ctx.fillRect(pt.x-pt.size/2, pt.y-pt.size/2, pt.size, pt.size);
   }
   ctx.globalAlpha = 1;
-  for (const it of decor) if (it.y > G.player.y) drawDecorItem(it);
   if (G.flash > 0){
     ctx.fillStyle = "rgba(255,200,80," + (G.flash*0.5) + ")";
     ctx.fillRect(G.cam.x, G.cam.y, ARENA_W, ARENA_H);
@@ -4319,7 +4803,7 @@ function drawMenu(){
   drawArena();
   drawVignette();
   text("FOREVER LOOT", ARENA_W/2, 68, 60, "#dc2626");
-  text("v4.0 Duistere Editie — quests, demonen en loot in de mist 🩸",
+  text("v5.0 Diepte-editie — 2.5D-wereld van 21000×21000, quests en demonen 🩸",
        ARENA_W/2, 106, 20, "#d9a441");
   // Klassekaarten met geanimeerde voorbeeld-figuurtjes
   CLASS_ORDER.forEach((cls,i)=>{
