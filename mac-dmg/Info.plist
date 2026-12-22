@@ -9,9 +9,9 @@
 	<key>CFBundleIdentifier</key>
 	<string>nl.evilwes.foreverloot</string>
 	<key>CFBundleVersion</key>
-	<string>3.1.0</string>
+	<string>4.0.0</string>
 	<key>CFBundleShortVersionString</key>
-	<string>3.1.0</string>
+	<string>4.0.0</string>
 	<key>CFBundleExecutable</key>
 	<string>ForeverLoot</string>
 	<key>CFBundleIconFile</key>
