@@ -1,0 +1,66 @@
+name: Build Forever Loot macOS DMG
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/macos-dmg.yml"
+      - "mac-dmg/**"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build app bundle
+        run: |
+          set -euo pipefail
+          APP="ForeverLoot.app"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+          cp mac-dmg/Info.plist "$APP/Contents/Info.plist"
+          cp mac-dmg/forever-loot.html "$APP/Contents/Resources/forever-loot.html"
+          swiftc -O -target arm64-apple-macos11.0 mac-dmg/main.swift \
+            -o "$APP/Contents/MacOS/ForeverLoot"
+          file "$APP/Contents/MacOS/ForeverLoot"
+
+      - name: Make icon
+        run: |
+          set -euo pipefail
+          base64 -D -i mac-dmg/icon.png.b64 -o icon.png
+          mkdir -p AppIcon.iconset
+          for size in 16 32 64 128 256 512; do
+            sips -z $size $size icon.png --out "AppIcon.iconset/icon_${size}x${size}.png" >/dev/null
+            double=$((size * 2))
+            sips -z $double $double icon.png --out "AppIcon.iconset/icon_${size}x${size}@2x.png" >/dev/null
+          done
+          iconutil -c icns AppIcon.iconset -o "ForeverLoot.app/Contents/Resources/AppIcon.icns"
+
+      - name: Sign and make DMG
+        run: |
+          set -euo pipefail
+          codesign --force --deep --sign - ForeverLoot.app
+          codesign --verify --verbose ForeverLoot.app
+          mkdir -p dmg-root
+          cp -R ForeverLoot.app dmg-root/
+          ln -s /Applications dmg-root/Applications
+          hdiutil create -volname "Forever Loot" \
+            -srcfolder dmg-root -ov -format UDZO \
+            ForeverLoot-3.0-macos-arm64.dmg
+          shasum -a 256 ForeverLoot-3.0-macos-arm64.dmg | tee ForeverLoot-3.0-macos-arm64.dmg.sha256
+          ls -la ForeverLoot-3.0-macos-arm64.dmg
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release delete v3.0-macos --yes --cleanup-tag || true
+          gh release create v3.0-macos \
+            ForeverLoot-3.0-macos-arm64.dmg \
+            ForeverLoot-3.0-macos-arm64.dmg.sha256 \
+            --title "Forever Loot 3.0 (macOS DMG, Apple Silicon)" \
+            --notes "Open wereld + dungeons, dezelfde versie als op CachyOS/Steam Deck. Installeren: open de DMG, sleep ForeverLoot.app naar Programma's. Eerste keer openen: Systeeminstellingen → Privacy en beveiliging → Open toch."
