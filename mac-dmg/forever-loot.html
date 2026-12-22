@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Forever Loot v5.0 — Diepte-editie (2.5D)</title>
+<title>Forever Loot v5.1 — 10 Zones + Epic Dungeon-wapens</title>
 <style>
   html, body { margin:0; padding:0; height:100%; overflow:hidden;
     background:radial-gradient(ellipse at 50% 30%, #2a1218 0%, #120a10 55%, #050308 100%); }
@@ -15,7 +15,7 @@
 <div id="wrap"><canvas id="game" width="1920" height="1080"></canvas></div>
 <script>
 "use strict";
-/* Forever Loot v5.0 "Diepte-editie" — gotische loot-survival voor Wesley
+/* Forever Loot v5.1 "10 Zones + Epic Dungeon-wapens" (v5.0 Diepte-editie) — gotische loot-survival voor Wesley
    (Linux/CachyOS + SteamOS + Mac). Bovenaanzicht met 2.5D-diepte in
    gewone canvas-2D (geen WebGL/echte 3D-engine): geëxtrudeerde
    gebouwen/bomen/rotsen, zijvlakken, daken, slagschaduwen, terrein-
@@ -109,14 +109,28 @@ const WEAPONS = [
   { id:"minigun",       name:"Minigun",       tier:4, damage:4.6, fireRate:12.0, pellets:1, spread:0.16, bulletSpeed:810,  pierce:1, aoe:0,  life:0.85,shake:1.5, color:"#ffe08a", desc:"Beenderzaag: spin-up, dan kogelsproei", spinup:true },
   { id:"railgun",       name:"Railgun",       tier:5, damage:145, fireRate:0.75, pellets:1, spread:0,    bulletSpeed:0,    pierce:99,aoe:0,  life:0,   shake:7,   color:"#22d3ee", desc:"Uniek: runenstraal door alles heen", hitscan:true },
   { id:"plasma",        name:"Plasma-kanon",  tier:5, damage:27,  fireRate:3.0,  pellets:1, spread:0.04, bulletSpeed:585,  pierce:2, aoe:52, life:1.2, shake:3,   color:"#e879f9", desc:"Uniek: zielenplasma met splash" },
+  // --- Epic dungeon-wapens (v5.1): alleen uit hun eigen dungeon-baas,
+  // nooit in de gewone lootpool/level-up. effect = element-effect op treffer.
+  { id:"epic_kelder", name:"Kelderwachter", tier:4, epic:true, dungeon:"dorpskelder", damage:16, fireRate:4.2, pellets:1, spread:0.03, bulletSpeed:900, pierce:2, aoe:0, life:1.0, shake:2, color:"#fbbf24", desc:"EPIC (Dorpskelder): heilig licht, +40% vs demonen/elites", effect:{kind:"holy", eliteBonus:0.4} },
+  { id:"epic_botten", name:"Bottenbreker", tier:4, epic:true, dungeon:"crypte", damage:34, fireRate:2.0, pellets:1, spread:0.01, bulletSpeed:950, pierce:3, aoe:0, life:1.0, shake:4, color:"#e7e5e4", desc:"EPIC (Crypte): botten splinteren, zware knockback", effect:{kind:"knockback", power:520} },
+  { id:"epic_web", name:"Webspuwer", tier:4, epic:true, dungeon:"spinnengrot", damage:8, fireRate:6.5, pellets:1, spread:0.08, bulletSpeed:820, pierce:1, aoe:0, life:0.9, shake:1, color:"#a3e635", desc:"EPIC (Spinnengrot): gif-web vertraagt + gifschade", effect:{kind:"poison", dps:14, dur:3, slow:0.45} },
+  { id:"epic_vorst", name:"Vorstbijter", tier:5, epic:true, dungeon:"ijscrypte", damage:26, fireRate:2.6, pellets:1, spread:0.02, bulletSpeed:1000, pierce:2, aoe:46, life:1.1, shake:3, color:"#7dd3fc", desc:"EPIC (IJscrypte): ijs-explosies bevriezen groepen", effect:{kind:"freeze", slow:0.65, dur:1.6} },
+  { id:"epic_moeras", name:"Moerasvloek", tier:4, epic:true, dungeon:"moerastempel", damage:11, fireRate:4.8, pellets:1, spread:0.05, bulletSpeed:860, pierce:1, aoe:0, life:1.0, shake:1, color:"#84cc16", desc:"EPIC (Moerastempel): zuur gif vreet door pantser", effect:{kind:"poison", dps:22, dur:4, slow:0.25} },
+  { id:"epic_farao", name:"Zonnesteek", tier:5, epic:true, dungeon:"faraotombe", damage:20, fireRate:3.4, pellets:1, spread:0.02, bulletSpeed:1050, pierce:1, aoe:58, life:1.1, shake:3, color:"#f59e0b", desc:"EPIC (Tombe): zonnevlammen zetten alles in brand", effect:{kind:"burn", dps:26, dur:3} },
+  { id:"epic_jungle", name:"Rankenwoede", tier:4, epic:true, dungeon:"jungletempel", damage:7, fireRate:7.5, pellets:2, spread:0.14, bulletSpeed:880, pierce:1, aoe:0, life:0.85, shake:1, color:"#22c55e", desc:"EPIC (Jungletempel): doornen stelen levensenergie", effect:{kind:"lifesteal", frac:0.06} },
+  { id:"epic_kathedraal", name:"Klokkendonker", tier:5, epic:true, dungeon:"kathedraalkelder", damage:30, fireRate:2.4, pellets:1, spread:0.01, bulletSpeed:1100, pierce:2, aoe:0, life:1.1, shake:4, color:"#c084fc", desc:"EPIC (Kathedraal): schaduwbliksem kettingt door groepen", effect:{kind:"chain", targets:3, frac:0.45} },
+  { id:"epic_slagveld", name:"Oorlogshart", tier:5, epic:true, dungeon:"slagveldcrypte", damage:13, fireRate:5.2, pellets:1, spread:0.04, bulletSpeed:980, pierce:1, aoe:0, life:1.0, shake:2, color:"#ef4444", desc:"EPIC (Slagveld): bloedkritiek, enorme kritieke kans", effect:{kind:"crit", bonus:0.35} },
+  { id:"epic_helle", name:"Hellepoort-vlam", tier:5, epic:true, dungeon:"hellepoort", damage:24, fireRate:3.2, pellets:1, spread:0.03, bulletSpeed:920, pierce:2, aoe:72, life:1.2, shake:5, color:"#ff5a1c", desc:"EPIC (Hellepoort): hellevuur-explosies + brand", effect:{kind:"burn", dps:40, dur:3.5} },
 ];
 function weaponById(id){ return WEAPONS.find(w=>w.id===id) || WEAPONS[0]; }
-function weaponsForTier(tier){ return WEAPONS.filter(w=>w.tier===tier); }
+function weaponsForTier(tier){ return WEAPONS.filter(w=>w.tier===tier && !w.epic); }
+const EPIC_WEAPONS = WEAPONS.filter(w=>w.epic);
+function epicWeaponForDungeon(dungeonId){ return EPIC_WEAPONS.find(w=>w.dungeon===dungeonId) || null; }
 // DPS als alle kogels raken (shotgun dus alleen van dichtbij).
 function weaponDPS(w){ return w.damage * w.pellets * w.fireRate; }
 // Score om te bepalen of een drop een upgrade is (AoE/doorboring telt mee).
 function weaponScore(w){
-  return weaponDPS(w) * (1 + Math.min(w.pierce-1,4)*0.12 + (w.aoe?0.35:0)) + w.tier*4;
+  return weaponDPS(w) * (1 + Math.min(w.pierce-1,4)*0.12 + (w.aoe?0.35:0) + (w.epic?0.55:0)) + w.tier*4;
 }
 function rollWeapon(rnd, luck, minTier){
   let rarity = rollRarity(rnd, luck);
@@ -556,7 +570,7 @@ function shinyBonus(kind){
   return { xp: base.xp*3, gold: base.gold*5 };
 }
 
-// ---------- Open wereld (v5.0: 21000x21000, 12 duistere zones) ----------
+// ---------- Open wereld (v5.1: 21000x21000, 10 duistere zones) ----------
 // Zones zijn Voronoi-gebieden rond handgeplaatste centra: vloeiende,
 // organische grenzen i.p.v. een raster. zoneAt = dichtstbijzijnde centrum;
 // de grondkleur mengt bij grenzen (zie groundColorAt). ARENA_W/H blijft
@@ -568,17 +582,15 @@ const ZONES = [
   { id:"grafvelden",   name:"Grafvelden",          icon:"🪦", x:3300,  y:3300,  ground:["#3a3f35","#2f332c"], accent:"#a8a29e", decor:"grafsteen", danger:1.25, weather:"mist" },
   { id:"donkerwoud",   name:"Donker Woud",         icon:"🌲", x:10500,  y:2700,  ground:["#1e2b22","#18231c"], accent:"#4ade80", decor:"dodeboom",  danger:1.20, weather:"regen" },
   { id:"sneeuwbergen", name:"Besneeuwde Bergen",   icon:"🏔️", x:17700, y:3300,  ground:["#5b6672","#4c565f"], accent:"#bae6fd", decor:"den",       danger:1.35, weather:"sneeuw" },
-  { id:"spinnenwoud",  name:"Spinnenwoud",         icon:"🕸️", x:2700,  y:6450,  ground:["#2b2f26","#22261e"], accent:"#d6d3d1", decor:"spinnenweb",danger:1.30, weather:"mist" },
-  { id:"moeras",       name:"Giftig Moeras",       icon:"🐸", x:2700,  y:10500,  ground:["#2e3a2a","#25301f"], accent:"#84cc16", decor:"moerasboom",danger:1.20, weather:"mist" },
+  { id:"moeras",       name:"Giftig Moeras",       icon:"🐸", x:3000,  y:9000,  ground:["#2e3a2a","#25301f"], accent:"#84cc16", decor:"moerasboom",danger:1.20, weather:"mist" },
   { id:"somberdorp",   name:"Somberdorp",          icon:"🏚️", x:10500,  y:10500,  ground:["#3d3830","#332f28"], accent:"#f59e0b", decor:"lantaarn",  danger:1.00, weather:"mist" },
-  { id:"woestijn",     name:"Woestijn der Tombes", icon:"🏜️", x:18300, y:6450,  ground:["#6b5636","#5d4b2e"], accent:"#fbbf24", decor:"tombe",     danger:1.30, weather:"zand" },
+  { id:"woestijn",     name:"Woestijn der Tombes", icon:"🏜️", x:18000, y:6000,  ground:["#6b5636","#5d4b2e"], accent:"#fbbf24", decor:"tombe",     danger:1.30, weather:"zand" },
   { id:"kathedraal",   name:"Ruïnes & Kathedraal", icon:"⛪", x:18300, y:10500,  ground:["#3f3d44","#34323a"], accent:"#c084fc", decor:"zuil",      danger:1.40, weather:"mist" },
   { id:"jungle",       name:"Verdoemde Jungle",    icon:"🌴", x:3300,  y:17700, ground:["#1f3320","#192a1a"], accent:"#22c55e", decor:"jungleboom",danger:1.30, weather:"regen" },
-  { id:"slagveld",     name:"Slagveld",            icon:"⚔️", x:9750,  y:18600, ground:["#44352e","#382c26"], accent:"#ef4444", decor:"slagveld",  danger:1.35, weather:"as" },
-  { id:"asvlakte",     name:"Asvlakte",            icon:"🌫️", x:14700,  y:18600, ground:["#403c3c","#353232"], accent:"#f97316", decor:"asrots",    danger:1.40, weather:"as" },
-  { id:"hellevlakte",  name:"Lava-Hellevlakte",    icon:"🌋", x:18600, y:15600, ground:["#3a2320","#2f1c1a"], accent:"#ff5a1c", decor:"lava",      danger:1.50, weather:"as" },
+  { id:"slagveld",     name:"Slagveld",            icon:"⚔️", x:10500,  y:18600, ground:["#44352e","#382c26"], accent:"#ef4444", decor:"slagveld",  danger:1.35, weather:"as" },
+  { id:"hellevlakte",  name:"Lava-Hellevlakte",    icon:"🌋", x:18000, y:16500, ground:["#3a2320","#2f1c1a"], accent:"#ff5a1c", decor:"lava",      danger:1.50, weather:"as" },
 ];
-function zoneById(id){ return ZONES.find(z=>z.id===id) || ZONES[5]; }
+function zoneById(id){ return ZONES.find(z=>z.id===id) || ZONES.find(z=>z.id==="somberdorp"); }
 // Dichtstbijzijnde + op-een-na-dichtstbijzijnde zone (voor kleur-menging).
 function nearestZones(x, y){
   let best=null, second=null, bd=Infinity, sd=Infinity;
@@ -681,13 +693,11 @@ const ZONE_VARIANTS = {
   grafvelden:   { slijm:["Grafbottenkruiper","#e7e5e4"], skelet:["Crypte-vleermuis","#a8a29e"], ork:["Grafgolem","#78716c"] },
   donkerwoud:   { slijm:["Woudskelet","#86efac"], skelet:["Nachtvleermuis","#4ade80"], ork:["Woudgolem","#65a30d"] },
   sneeuwbergen: { slijm:["Vorstbottenkruiper","#bae6fd"], skelet:["IJs-vleermuis","#e0f2fe"], ork:["Vorstgolem","#f8fafc"] },
-  spinnenwoud:  { slijm:["Webbottenkruiper","#d6d3d1"], skelet:["Gifvleermuis","#a3e635"], ork:["Spinnengolem","#57534e"] },
   moeras:       { slijm:["Moerasondode","#84cc16"], skelet:["Moerasvleermuis","#bef264"], ork:["Slijmgolem","#4d7c0f"] },
   woestijn:     { slijm:["Tombe-ondode","#fde68a"], skelet:["Zandvleermuis","#f59e0b"], ork:["Zandgolem","#d97706"] },
   kathedraal:   { slijm:["Kerkhofkruiper","#c084fc"], skelet:["Klokkentoren-vleermuis","#a855f7"], ork:["Steengolem","#a8a29e"] },
   jungle:       { slijm:["Jungle-ondode","#4ade80"], skelet:["Gifvleermuis","#22c55e"], ork:["Rankengolem","#15803d"] },
   slagveld:     { slijm:["Gevallen Krijger","#fca5a5"], skelet:["Bloedvleermuis","#ef4444"], ork:["Oorlogsgolem","#991b1b"] },
-  asvlakte:     { slijm:["As-ondode","#fdba74"], skelet:["Asvleermuis","#fb923c"], ork:["Asgolem","#ea580c"] },
   hellevlakte:  { slijm:["Lavabottenkruiper","#ff7b1c"], skelet:["Hellevleermuis","#fca5a5"], ork:["Lavagolem","#ef4444"] },
 };
 function zoneVariant(zoneId, kind){
@@ -702,26 +712,32 @@ const DUNGEON_W = 1900, DUNGEON_H = 1150;
 const DUNGEONS = [
   { id:"crypte", name:"Crypte der Botten", icon:"🪦", zone:"grafvelden", kind:"crypte",
     x:3300, y:3300, theme:"#a8a29e", boss:"Beenderheer Malachar", waves:3, gold:200 },
-  { id:"spinnengrot", name:"Spinnengrot", icon:"🕸️", zone:"spinnenwoud", kind:"grot",
-    x:2700, y:6450, theme:"#a3e635", boss:"Webmoeder Vespera", waves:3, gold:260 },
+  { id:"spinnengrot", name:"Spinnengrot", icon:"🕸️", zone:"donkerwoud", kind:"grot",
+    x:10500, y:2700, theme:"#a3e635", boss:"Webmoeder Vespera", waves:3, gold:260 },
+  { id:"dorpskelder", name:"Kelders van Somberdorp", icon:"🏚️", zone:"somberdorp", kind:"crypte",
+    x:11400, y:9600, theme:"#fbbf24", boss:"Kelderheer Bram", waves:3, gold:220 },
+  { id:"moerastempel", name:"Verzonken Moerastempel", icon:"🐸", zone:"moeras", kind:"tempel",
+    x:3000, y:9000, theme:"#84cc16", boss:"Moerasheks Ysolde", waves:4, gold:400 },
   { id:"ijscrypte", name:"IJscrypte", icon:"❄️", zone:"sneeuwbergen", kind:"crypte",
     x:17700, y:3300, theme:"#7dd3fc", boss:"Vorstheer Korgath", waves:4, gold:340 },
   { id:"faraotombe", name:"Tombe van de Verdoemde Koning", icon:"🏜️", zone:"woestijn", kind:"tombe",
-    x:18300, y:6450, theme:"#f59e0b", boss:"Verdoemde Koning Draven", waves:4, gold:380 },
+    x:18000, y:6000, theme:"#f59e0b", boss:"Verdoemde Koning Draven", waves:4, gold:380 },
   { id:"jungletempel", name:"Verzonken Jungletempel", icon:"🌴", zone:"jungle", kind:"tempel",
     x:3300, y:17700, theme:"#22c55e", boss:"Rankenheer Morvain", waves:4, gold:420 },
   { id:"kathedraalkelder", name:"Kathedraal-kelders", icon:"⛪", zone:"kathedraal", kind:"kathedraal",
     x:18300, y:10500, theme:"#c084fc", boss:"Klokkenluider Nyxara", waves:5, gold:520 },
   { id:"slagveldcrypte", name:"Crypte van het Slagveld", icon:"⚔️", zone:"slagveld", kind:"crypte",
-    x:9750, y:18600, theme:"#ef4444", boss:"Oorlogsheer Thorghul", waves:5, gold:580 },
+    x:10500, y:18600, theme:"#ef4444", boss:"Oorlogsheer Thorghul", waves:5, gold:580 },
   { id:"hellepoort", name:"De Hellepoort", icon:"🌋", zone:"hellevlakte", kind:"hellepoort",
-    x:18600, y:15600, theme:"#ff5a1c", boss:"Seraphelle, Hart van de Hellepoort", waves:6, gold:800 },
+    x:18000, y:16500, theme:"#ff5a1c", boss:"Seraphelle, Hart van de Hellepoort", waves:6, gold:800 },
 ];
 function dungeonById(id){ return DUNGEONS.find(d => d.id === id) || null; }
 function dungeonWaveSize(def, wave){ return 5 + wave*3 + def.waves; }
 function dungeonReward(def){
-  // Gegarandeerd runisch+ (luck 0.55) plus vaste goudbonus.
-  return { gold: def.gold, luck: 0.55 };
+  // Gegarandeerd runisch+ (luck 0.55) plus vaste goudbonus en het
+  // epic wapen van deze dungeon (v5.1).
+  const epic = epicWeaponForDungeon(def.id);
+  return { gold: def.gold, luck: 0.55, epicWeaponId: epic ? epic.id : null };
 }
 // Landmarks: verre schatkisten (eenmalig per run) + levensbron.
 const LANDMARKS = [
@@ -930,9 +946,9 @@ const QUESTS = [
   { id:"kills300",   icon:"⚔️", title:"Versla 300 ondoden en demonen",       counter:"kills",     target:300,  reward:550 },
   { id:"level12",    icon:"⭐", title:"Bereik level 12 in een run",counter:"maxLevel",  target:12,   reward:600, absolute:true },
   { id:"dungeon3",   icon:"🏰", title:"Voltooi 3 dungeons",        counter:"dungeons",  target:3,    reward:850 },
-  { id:"zones6",     icon:"🗺️", title:"Ontdek 8 nieuwe zones",     counter:"zones",     target:8,    reward:700 },
+  { id:"zones6",     icon:"🗺️", title:"Ontdek 8 van de 10 zones",     counter:"zones",     target:8,    reward:700 },
   { id:"glorimax5",  icon:"⭐", title:"Versla 5 unieke demonen",    counter:"glorimax",  target:5,    reward:1100 },
-  { id:"dungeon6",   icon:"👑", title:"Voltooi 6 dungeons",        counter:"dungeons",  target:6,    reward:1600 },
+  { id:"dungeon6",   icon:"👑", title:"Voltooi 10 dungeons",        counter:"dungeons",  target:10,   reward:2200 },
 ];
 function questCounterValue(save, quest){
   if (!quest) return 0;
@@ -967,9 +983,9 @@ const ACHIEVEMENTS = [
   { id:"kills100",  icon:"⚔️", name:"Ondodenjager",   counter:"kills",     target:100 },
   { id:"kills1000", icon:"💀", name:"Demonenjager",   counter:"kills",     target:1000 },
   { id:"dungeon1",  icon:"🏰", name:"Crypteheld",     counter:"dungeons",  target:1 },
-  { id:"dungeon6",  icon:"👑", name:"Dungeonmeester", counter:"dungeons",  target:6 },
+  { id:"dungeon6",  icon:"👑", name:"Dungeonmeester", counter:"dungeons",  target:10 },
   { id:"shiny1",    icon:"🩸", name:"Vloekbreker",    counter:"shiny",     target:1 },
-  { id:"zones12",   icon:"🗺️", name:"Wereldreiziger", counter:"zones",     target:12 },
+  { id:"zones12",   icon:"🗺️", name:"Wereldreiziger", counter:"zones",     target:10 },
   { id:"glorimax5", icon:"⭐", name:"Demonentemmer",  counter:"glorimax",  target:5 },
 ];
 function unlockedAchievements(save){
@@ -1098,7 +1114,9 @@ function storyQuestTrackerText(save){
 // en HP-drankjes. dropLabel is pure logica zodat tests hem dekken.
 function dropLabel(d){
   if (!d) return null;
-  if (d.type === "wapen") return { text:d.weapon.name, color:d.rarity.color };
+  if (d.type === "wapen") return d.weapon.epic
+      ? { text:"★ EPIC: " + d.weapon.name, color:"#e879f9" }
+      : { text:d.weapon.name, color:d.rarity.color };
   if (d.type === "kleding") return { text:d.clothing.name, color:d.rarity.color };
   if (d.type === "loot") return { text:d.item.name, color:d.rarity.color };
   if (d.type === "gold") return { text:Math.round(d.value) + " goud", color:"#ffd94a" };
@@ -1117,13 +1135,14 @@ function rollPotionDrop(rnd, kind){
 function defaultSave(){
   return { version:5, bank:0, upgrades:{}, questIndex:0, questBaseline:0, questsDone:0,
     counters:{ kills:0, glorimax:0, shiny:0, dungeons:0, distanceM:0, maxLevel:1, storyQuests:0 },
-    discoveredZones:["somberdorp"], lastDaily:null,
+    discoveredZones:["somberdorp"], lastDaily:null, epicWeapons:[],
     storyIndex:0, storyState:"beschikbaar", storyProgress:0 };
 }
 // Oude (v3.1) zone-ids -> nieuwe (v4.0) zone-ids, voor save-migratie.
 const OLD_ZONE_MAP = { grasveld:"somberdorp", bloemen:"somberdorp",
   dennenbos:"donkerwoud", sneeuw:"sneeuwbergen", vulkaan:"hellevlakte",
-  woestijn:"woestijn", strand:"jungle", ruines:"kathedraal", schaduw:"spinnenwoud" };
+  woestijn:"woestijn", strand:"jungle", ruines:"kathedraal", schaduw:"donkerwoud",
+  spinnenwoud:"donkerwoud", asvlakte:"hellevlakte" };
 function sanitizeSave(raw){
   const d = defaultSave();
   if (!raw || typeof raw !== "object") return d;
@@ -1145,6 +1164,9 @@ function sanitizeSave(raw){
     d.discoveredZones = [...new Set(["somberdorp", ...valid])];
   }
   d.lastDaily = typeof raw.lastDaily === "string" ? raw.lastDaily : null;
+  if (Array.isArray(raw.epicWeapons))
+    d.epicWeapons = [...new Set(raw.epicWeapons.filter(id =>
+      EPIC_WEAPONS.some(w=>w.id===id)))];
   // Verhaalquests (v4.0): ontbreekt in v3.1-saves -> netjes op nul beginnen,
   // zonder bank/upgrades/missies aan te raken.
   d.storyIndex = Math.max(0, Math.min(STORY_QUESTS.length,
@@ -1165,7 +1187,7 @@ function migrateSave(raw){ return sanitizeSave(raw); }
 
 if (typeof module !== "undefined" && module.exports) {
   module.exports = { CLASSES, CLASS_ORDER, ENEMIES, RARITIES, STATS, UPGRADES,
-    WEAPONS, weaponById, weaponsForTier, weaponDPS, weaponScore, rollWeapon,
+    WEAPONS, EPIC_WEAPONS, epicWeaponForDungeon, weaponById, weaponsForTier, weaponDPS, weaponScore, rollWeapon,
     effectiveWeapon, upgradeTitle,
     CLOTHING, CLOTHING_SLOTS, clothingBonus, makeClothing, rollClothing,
     clothingSummary, outfitBonus,
@@ -1526,6 +1548,16 @@ const WEAPON_SPRITES = {
   minigun:       { pal:{G:"#6b7280",D:"#374151"}, rows:["GGGGGGGG","GGGGGGGG","GGGGGGGG","..DDDD.."] },
   railgun:       { pal:{G:"#164e63",C:"#22d3ee",D:"#0e7490"}, rows:["GCCCCCCCC","GGGGGGGGG","GCCCCCCCC","...DD...."] },
   plasma:        { pal:{G:"#581c87",P:"#e879f9",D:"#374151"}, rows:["GGPPPPPP.","GGGGGGGGP","GGPPPPPP.","...DD...."] },
+  epic_kelder:   { pal:{G:"#92400e",C:"#fbbf24",D:"#451a03"}, rows:["GCCCCCCCC","GGGGGGGGG","GCCCCCCCC","...DD...."] },
+  epic_botten:   { pal:{G:"#e7e5e4",C:"#78716c",D:"#44403c"}, rows:["GGGGGGGGG","GCCGGGGGG","GGGGGGGGG","...DD...."] },
+  epic_web:      { pal:{G:"#365314",C:"#a3e635",D:"#1a2e05"}, rows:["GCCGGGGGG","GGGGGGGGG","GCCGGGGGG","...DD...."] },
+  epic_vorst:    { pal:{G:"#0c4a6e",C:"#7dd3fc",D:"#082f49"}, rows:["GCCCCCCCC","GGGGGGGGG","GCCCCCCCC","...DD...."] },
+  epic_moeras:   { pal:{G:"#3f6212",C:"#84cc16",D:"#1a2e05"}, rows:["GGGGGGGGG","GCCGGGGGG","GGGGGGGGG","...DD...."] },
+  epic_farao:    { pal:{G:"#92400e",C:"#f59e0b",D:"#451a03"}, rows:["GGGGGGGGG","GCCCCCCCC","GGGGGGGGG","...DD...."] },
+  epic_jungle:   { pal:{G:"#14532d",C:"#22c55e",D:"#052e16"}, rows:["GCCGGGGGG","GGGGGGGGG","GGGGGGGGG","...DD...."] },
+  epic_kathedraal:{ pal:{G:"#581c87",C:"#c084fc",D:"#2e1065"}, rows:["GCCCCCCCC","GGGGGGGGG","GCCCCCCCC","...DD...."] },
+  epic_slagveld: { pal:{G:"#7f1d1d",C:"#ef4444",D:"#450a0a"}, rows:["GGGGGGGGG","GCCCCCCCC","GGGGGGGGG","...DD...."] },
+  epic_helle:    { pal:{G:"#7c2d12",C:"#ff5a1c",D:"#431407"}, rows:["GCCCCCCCC","GGGGGGGGG","GCCCCCCCC","...DD...."] },
 };
 function drawWeapon(id, x, y, angle){
   const spr = WEAPON_SPRITES[id]; if (!spr) return;
@@ -1780,6 +1812,18 @@ const SFX = {
       tone({ f:2400*v, f2:180, dur:0.32, type:"sawtooth", vol:0.10, filter:5200, filter2:700, wet:0.3, layers:[0, 7] });
       noise({ dur:0.28, filterType:"highpass", f:2600, vol:0.10, wet:0.25 });
       tone({ f:140, f2:40, dur:0.36, type:"sine", vol:0.20, wet:0.2 });
+    } else if (id.startsWith("epic_")){
+      const w = weaponById(id), kind = w.effect && w.effect.kind;
+      noise({ dur:0.12, f:2800*v, f2:650, vol:0.18, wet:0.14 });
+      tone({ f:190*v, f2:58, dur:0.12, type:"triangle", vol:0.12, wet:0.12 });
+      if (kind==="burn") noise({ dur:0.35, filterType:"bandpass", f:600, f2:1600, q:0.8, vol:0.10, wet:0.2 });
+      else if (kind==="freeze") [2637,3136].forEach((f,i)=> bell(f, 0.03, i*0.03, 0.5));
+      else if (kind==="poison") tone({ f:520*v, f2:180, dur:0.22, type:"sine", vol:0.07, wet:0.25 });
+      else if (kind==="chain") tone({ f:1900*v, f2:320, dur:0.18, type:"sawtooth", vol:0.06, filter:4200, wet:0.3 });
+      else if (kind==="holy") [1046.5,1318.5].forEach((f,i)=> bell(f, 0.04, i*0.04, 0.7));
+      else if (kind==="crit") bell(1760, 0.04, 0, 0.4);
+      else if (kind==="lifesteal") tone({ f:660*v, f2:990, dur:0.16, type:"sine", vol:0.06, wet:0.3 });
+      else if (kind==="knockback") tone({ f:110*v, f2:36, dur:0.3, type:"sine", vol:0.28, wet:0.2 });
     } else if (id==="plasma"){
       tone({ f:1180*v, f2:290, dur:0.20, type:"sine", vol:0.13, wet:0.25, layers:[0, 4] });
       tone({ f:590*v, f2:210, dur:0.24, type:"triangle", vol:0.07, delay:0.015, wet:0.25 });
@@ -2110,7 +2154,12 @@ function dropLoot(x, y, luck, isElite){
 }
 function equipWeapon(weapon, rarity){
   const cur = weaponById(G.weapon);
-  if (weaponScore(weapon) > weaponScore(cur) || weapon.id === cur.id){
+  if (weapon.epic && !SAVE.epicWeapons.includes(weapon.id)){
+    SAVE.epicWeapons.push(weapon.id); persistSave();
+    toast("★ EPIC WAPEN VERZAMELD: " + weapon.name + " (" +
+          SAVE.epicWeapons.length + "/10)", "#e879f9", true);
+  }
+  if (weapon.epic || weaponScore(weapon) > weaponScore(cur) || weapon.id === cur.id){
     G.weapon = weapon.id;
     if (weaponScore(weapon) > weaponScore(weaponById(G.bestWeapon))) G.bestWeapon = weapon.id;
     G.spin = 0;
@@ -2213,17 +2262,36 @@ function killEnemy(e){
     toast("⭐ " + (e.eliteName || ENEMIES.elite.name) + " verslagen!", "#f59e0b", true);
   }
 }
+function applyWeaponEffect(e, effect, dmg){
+  if (!effect || e.dead) return;
+  const heavy = e.kind === "elite" ? 0.4 : 1;
+  if (effect.kind === "burn"){ e.burnDps = Math.max(e.burnDps||0, effect.dps); e.burnT = Math.max(e.burnT||0, effect.dur); }
+  else if (effect.kind === "poison"){ e.poisonDps = Math.max(e.poisonDps||0, effect.dps); e.poisonT = Math.max(e.poisonT||0, effect.dur);
+    e.slowT = Math.max(e.slowT||0, effect.dur); e.slowFactor = Math.max(e.slowFactor||0, effect.slow*heavy); }
+  else if (effect.kind === "freeze"){ e.slowT = Math.max(e.slowT||0, effect.dur); e.slowFactor = Math.max(e.slowFactor||0, effect.slow*heavy);
+    if (Math.random() < 0.25) e.frozen = Math.max(e.frozen||0, 0.7*heavy); }
+  else if (effect.kind === "knockback"){
+    const d = Math.hypot(e.x-G.player.x, e.y-G.player.y) || 1;
+    e.kbx += (e.x-G.player.x)/d*effect.power*heavy; e.kby += (e.y-G.player.y)/d*effect.power*heavy; }
+  else if (effect.kind === "lifesteal"){
+    G.stats.hp = Math.min(G.stats.maxHP, G.stats.hp + dmg*effect.frac); }
+}
 function damageEnemy(e, dmg, opts){
-  if (!(opts && opts.noCrit) && G.crit > 0 && Math.random() < G.crit){
+  opts = opts || {};
+  if (opts.effect && opts.effect.kind === "holy" && (e.kind === "elite" || e.boss))
+    dmg *= 1 + opts.effect.eliteBonus;
+  const critChance = G.crit + (opts.effect && opts.effect.kind === "crit" ? opts.effect.bonus : 0);
+  if (!opts.noCrit && critChance > 0 && Math.random() < critChance){
     dmg *= 2;
     burst(e.x, e.y, "#ffd94a", 8, 200);
     SFX.crit();
   }
   e.hp -= dmg; e.flash = 0.08; SFX.hit();
+  applyWeaponEffect(e, opts.effect, dmg);
   if (Math.random()<0.5) burst(e.x, e.y, "#ffe08a", 2, 170);
   if (e.hp <= 0 && !e.dead){ e.dead = true; killEnemy(e); }
 }
-function explode(x, y, radius, dmg, color){
+function explode(x, y, radius, dmg, color, effect){
   G.rings.push({ x, y, r:8, maxR:radius, t:0, color:color||"#ff7b1c" });
   burst(x, y, color||"#ff7b1c", 30, 320);
   burst(x, y, "#ffd94a", 16, 220);
@@ -2232,7 +2300,7 @@ function explode(x, y, radius, dmg, color){
   for (const e of G.enemies){
     if (e.dead) continue;
     const d = Math.hypot(e.x-x, e.y-y);
-    if (d < radius + e.r) damageEnemy(e, dmg * (d < radius*0.5 ? 1 : 0.6));
+    if (d < radius + e.r) damageEnemy(e, dmg * (d < radius*0.5 ? 1 : 0.6), { effect });
   }
 }
 
@@ -2349,7 +2417,7 @@ function attack(){
         if (e.dead) continue;
         const t = Math.max(0, Math.min(1, ((e.x-p.x)*Math.cos(a)+(e.y-p.y)*Math.sin(a))/1500));
         const px = p.x + Math.cos(a)*1500*t, py = p.y + Math.sin(a)*1500*t;
-        if (Math.hypot(e.x-px, e.y-py) < e.r + 10) damageEnemy(e, eff.damage);
+        if (Math.hypot(e.x-px, e.y-py) < e.r + 10) damageEnemy(e, eff.damage, { effect:weapon.effect });
       }
     }
     return true;
@@ -2364,7 +2432,7 @@ function attack(){
       x:mx, y:my, px:mx, py:my,
       vx:Math.cos(a)*weapon.bulletSpeed, vy:Math.sin(a)*weapon.bulletSpeed,
       dmg:eff.damage, pierce:eff.pierce, aoe:weapon.aoe, life:weapon.life,
-      color:weapon.color, weaponId:weapon.id, chain:eff.chain,
+      color:weapon.color, weaponId:weapon.id, chain:eff.chain, effect:weapon.effect,
       hitCount:0, hitSet:new Set(), t:0 });
   }
   return true;
@@ -2434,8 +2502,29 @@ function completeDungeon(x, y){
   const reward = dungeonReward(d.def);
   addGold(reward.gold);
   dropLoot(x, y, reward.luck, true);
+  // Epic loot-explosie (v5.1): extra kleding (runisch+), goud, drankjes
+  // en het unieke epic wapen van deze dungeon.
+  const epicClothing = rollClothing(Math.random, 0.75, 3);
+  G.drops.push(Object.assign({ type:"kleding", x, y, clothing:epicClothing,
+    rarity:epicClothing.rarity, t:0 }, scatterVel(200)));
+  for (let gi=0; gi<3; gi++)
+    G.drops.push(Object.assign({ type:"gold", x, y, value:40+gi*20, t:0 }, scatterVel(220)));
   G.drops.push(Object.assign({ type:"gold", x, y, value:60, t:0 }, scatterVel(160)));
   G.drops.push(Object.assign({ type:"drankje", x, y, t:0 }, scatterVel(140)));
+  G.drops.push(Object.assign({ type:"drankje", x, y, t:0 }, scatterVel(180)));
+  const epic = epicWeaponForDungeon(d.def.id);
+  if (epic && !SAVE.epicWeapons.includes(epic.id)){
+    G.drops.push(Object.assign({ type:"wapen", x, y, weapon:epic,
+      rarity:RARITIES[epic.tier], t:0, epic:true }, scatterVel(90)));
+    toast("★ EPIC WAPEN GEVALLEN: " + epic.name + "!", "#e879f9", true);
+    G.flash = 0.5; SFX.loot(5);
+    burst(x, y, "#e879f9", 70, 380);
+  } else if (epic){
+    // Al verzameld: in plaats daarvan een zak goud + extra loot.
+    addGold(300);
+    dropLoot(x, y, 0.7, true);
+    toast("★ " + epic.name + " al verzameld: +300 goud + extra loot", "#e879f9", true);
+  }
   const qres = advanceStoryQuest(SAVE, { kind:"dungeon", dungeonId:d.def.id });
   if (qres && qres.done){ persistSave();
     toast("📜 Quest-doel bereikt! Lever \"" + qres.quest.title + "\" in bij " +
@@ -2773,11 +2862,22 @@ function update(dt){
       if (Math.hypot(e.x-pr.x, e.y-pr.y) < e.r + 6){
         pr.hitSet.add(e);
         if (pr.aoe){
-          explode(pr.x, pr.y, pr.aoe, pr.dmg, pr.color);
+          explode(pr.x, pr.y, pr.aoe, pr.dmg, pr.color, pr.effect);
           pr.hitCount++;
           if (pr.weaponId === "raketwerper" || pr.hitCount >= pr.pierce) pr.dead = true;
         } else {
-          damageEnemy(e, pr.dmg);
+          damageEnemy(e, pr.dmg, { effect:pr.effect });
+          if (pr.effect && pr.effect.kind === "chain"){
+            let from = e;
+            for (let ci=0; ci<pr.effect.targets; ci++){
+              const other = nearestEnemy(from.x, from.y, 190, pr.hitSet);
+              if (!other) break;
+              pr.hitSet.add(other);
+              G.bolts.push({ x1:from.x, y1:from.y, x2:other.x, y2:other.y, t:0 });
+              damageEnemy(other, pr.dmg * pr.effect.frac);
+              from = other;
+            }
+          }
           if (pr.chain){
             const other = nearestEnemy(e.x, e.y, 158, pr.hitSet);
             if (other){
@@ -2792,7 +2892,7 @@ function update(dt){
       }
     }
     if (!pr.dead && pr.t >= pr.life){
-      if (pr.aoe && pr.weaponId === "raketwerper") explode(pr.x, pr.y, pr.aoe, pr.dmg, pr.color);
+      if (pr.aoe && pr.weaponId === "raketwerper") explode(pr.x, pr.y, pr.aoe, pr.dmg, pr.color, pr.effect);
       pr.dead = true;
     }
     if (Math.hypot(pr.x-p.x, pr.y-p.y) > 1250) pr.dead = true;
@@ -2805,6 +2905,12 @@ function update(dt){
   for (const e of G.enemies){
     if (e.dead) continue;
     e.flash = Math.max(0, e.flash - dt);
+    if (e.burnT > 0){ e.burnT -= dt; damageEnemy(e, (e.burnDps||0)*dt, { noCrit:true });
+      if (Math.random() < dt*10) burst(e.x, e.y-8, "#ff7b1c", 1, 60); }
+    if (!e.dead && e.poisonT > 0){ e.poisonT -= dt; damageEnemy(e, (e.poisonDps||0)*dt, { noCrit:true });
+      if (Math.random() < dt*8) burst(e.x, e.y-8, "#84cc16", 1, 50); }
+    if (e.dead) continue;
+    e.slowT = Math.max(0, (e.slowT||0) - dt);
     e.stun = Math.max(0, (e.stun||0) - dt);
     e.frozen = Math.max(0, (e.frozen||0) - dt);
     // Knockback van granaten werkt altijd, ook tijdens verdoving.
@@ -2813,7 +2919,7 @@ function update(dt){
     e.kbx = (e.kbx||0)*kbDecay; e.kby = (e.kby||0)*kbDecay;
     const d = Math.hypot(p.x-e.x, p.y-e.y) || 1;
     if (e.stun <= 0){
-      const sp = ENEMIES[e.kind].speed * sm * (e.speedMult || 1);
+      const sp = ENEMIES[e.kind].speed * sm * (e.speedMult || 1) * (e.slowT > 0 ? 1 - (e.slowFactor||0) : 1);
       e.x += (p.x-e.x)/d*sp*dt; e.y += (p.y-e.y)/d*sp*dt;
       e.anim += dt * (ENEMIES[e.kind].speed/52);
     }
@@ -4350,7 +4456,12 @@ function drawGame(){
       const c = d.rarity.color;
       const tier = RARITIES.indexOf(d.rarity);
       const pulse = tier >= 3 ? 1+Math.sin(d.t*8)*0.15 : 1;
-      if (tier >= 3){ // lichtstraal omhoog bij runisch+
+      if (d.epic){ // epic: dikke paarse lichtstraal + gloed (v5.1)
+        ctx.fillStyle = "#e879f9"; ctx.globalAlpha = 0.35 + Math.sin(d.t*9)*0.12;
+        ctx.fillRect(d.x-7, d.y-150, 14, 142); ctx.globalAlpha = 1;
+        ctx.strokeStyle = "#e879f9"; ctx.lineWidth = 2.5;
+        ctx.beginPath(); ctx.arc(d.x, d.y, 30+Math.sin(d.t*9)*5, 0, Math.PI*2); ctx.stroke();
+      } else if (tier >= 3){ // lichtstraal omhoog bij runisch+
         ctx.fillStyle = c; ctx.globalAlpha = 0.28;
         ctx.fillRect(d.x-3, d.y-84, 6, 76); ctx.globalAlpha = 1;
       }
@@ -4366,7 +4477,7 @@ function drawGame(){
       ctx.strokeStyle="rgba(0,0,0,0.7)"; ctx.lineWidth=1.4; ctx.stroke();
       ctx.fillStyle="rgba(255,255,255,0.8)"; ctx.fillRect(-2,-4,3,3);
       ctx.restore();
-      const icon = d.type==="wapen" ? "🔫" :
+      const icon = d.epic ? "★" : d.type==="wapen" ? "🔫" :
                    d.type==="kleding" ? CLOTHING[d.clothing.slot].icon : "✨";
       text(icon, d.x, d.y-24+bob, 16, "#fff");
     }
@@ -4803,7 +4914,7 @@ function drawMenu(){
   drawArena();
   drawVignette();
   text("FOREVER LOOT", ARENA_W/2, 68, 60, "#dc2626");
-  text("v5.0 Diepte-editie — 2.5D-wereld van 21000×21000, quests en demonen 🩸",
+  text("v5.1 — 10 zones, 10 dungeons, epic dungeon-wapens 🩸",
        ARENA_W/2, 106, 20, "#d9a441");
   // Klassekaarten met geanimeerde voorbeeld-figuurtjes
   CLASS_ORDER.forEach((cls,i)=>{
@@ -4974,6 +5085,9 @@ function draw(){
           16, "#ffb020"]);
         if (owned) lines.push([owned, 14, "#fde68a"]);
       }
+      lines.push(["★ Epic dungeon-wapens: " + SAVE.epicWeapons.length + "/10" +
+        (SAVE.epicWeapons.length ? " — " + SAVE.epicWeapons.map(id=>weaponById(id).name).join(" • ") : " — versla dungeon-bazen!"),
+        15, "#e879f9"]);
       lines.push(["🗺️ Zones verkend: " + G.visitedZones.length + "/" + ZONES.length + "  •  Dungeons: " +
         Object.keys(G.dungeonsDone).length + "/" + DUNGEONS.length +
         "  •  Gelopen: " + Math.round(G.distanceWalked/50) + " m", 16, "#7dd3fc"]);
