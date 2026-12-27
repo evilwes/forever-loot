@@ -3,19 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Forever Loot v5.1 — 10 Zones + Epic Dungeon-wapens</title>
+<title>Forever Loot v5.3 — Warme Dungeon-art + Loot-stralen</title>
 <style>
   html, body { margin:0; padding:0; height:100%; overflow:hidden;
-    background:radial-gradient(ellipse at 50% 30%, #2a1218 0%, #120a10 55%, #050308 100%); }
+    background:radial-gradient(ellipse at 50% 30%, #3a1e12 0%, #1c0f0c 55%, #070403 100%); }
   #wrap { display:flex; align-items:center; justify-content:center; height:100%; }
-  canvas { image-rendering: pixelated; background:#17101a; box-shadow:0 0 60px #000, 0 0 24px rgba(185,28,28,0.35); }
+  canvas { image-rendering: pixelated; background:#201410; box-shadow:0 0 60px #000, 0 0 28px rgba(255,150,50,0.28); }
 </style>
 </head>
 <body>
 <div id="wrap"><canvas id="game" width="1920" height="1080"></canvas></div>
 <script>
 "use strict";
-/* Forever Loot v5.1 "10 Zones + Epic Dungeon-wapens" (v5.0 Diepte-editie) — gotische loot-survival voor Wesley
+/* Forever Loot v5.3 "Warme Dungeon-art" (v5.2 prestatie, v5.1 epic wapens, v5.0 diepte) — gotische loot-survival voor Wesley
    (Linux/CachyOS + SteamOS + Mac). Bovenaanzicht met 2.5D-diepte in
    gewone canvas-2D (geen WebGL/echte 3D-engine): geëxtrudeerde
    gebouwen/bomen/rotsen, zijvlakken, daken, slagschaduwen, terrein-
@@ -68,14 +68,54 @@ const ELITE_NAMES = ["Malachar de Asgrauwe","Vespera Bloedmaan","Korgath de Graf
   "Seraphelle de Vervloekte","Thorghul de Beenderkoning"];
 function eliteNameFor(rnd){ return ELITE_NAMES[Math.floor((rnd||Math.random)()*ELITE_NAMES.length)]; }
 
+// Item-kwaliteit (v5.3): elke drop rolt een kwaliteit met eerlijke
+// kansen (gewicht = basiskans in %). Geluk (elites, bazen,
+// schatkisten, verre zones) verschuift de rol naar hogere kwaliteit,
+// als een magic-find-bonus. Hogere kwaliteit = meer affixen, hogere
+// stat-rollen en een fellere lichtstraal op de grond.
+//   Versleten 38% grijs | Gewoon 29% wit | Magisch 19% blauw
+//   Zeldzaam 9% geel | Episch 4% paars | Legendarisch 1% goud
 const RARITIES = [
-  { id:"grijs",  name:"Gewoon",  weight:40, mult:1,   color:"#9e9e9e" },
-  { id:"wit",    name:"Magisch",    weight:30, mult:1.8, color:"#ffffff" },
-  { id:"groen",  name:"Zeldzaam",  weight:18, mult:3,   color:"#1eff00" },
-  { id:"blauw",  name:"Runisch",  weight:8,  mult:5,   color:"#0070dd" },
-  { id:"paars",  name:"Vervloekt",  weight:3,  mult:8,   color:"#a335ee" },
-  { id:"oranje", name:"Uniek", weight:1,  mult:14,  color:"#ff8000" },
+  { id:"grijs",  name:"Versleten",    weight:38, mult:1,   color:"#c9bda9", beam:null },
+  { id:"wit",    name:"Gewoon",       weight:29, mult:1.8, color:"#fff3d6", beam:"#fef3c7" },
+  { id:"blauw",  name:"Magisch",      weight:19, mult:3,   color:"#38bdf8", beam:"#38bdf8" },
+  { id:"geel",   name:"Zeldzaam",     weight:9,  mult:5,   color:"#facc15", beam:"#fde047" },
+  { id:"paars",  name:"Episch",       weight:4,  mult:8,   color:"#c084fc", beam:"#d946ef" },
+  { id:"oranje", name:"Legendarisch", weight:1,  mult:14,  color:"#fbbf24", beam:"#f59e0b" },
 ];
+// Exacte kans per kwaliteit bij een geluksbonus (0 = normaal monster,
+// 0,45 = schatkist, 0,55 = dungeon-beloning, 0,7 = elite/baas).
+function qualityChances(luck){
+  luck = Math.min(0.9, Math.max(0, luck || 0));
+  const denom = 100 * (1 - luck);
+  const out = new Array(RARITIES.length).fill(0);
+  let used = 0;
+  for (let i = RARITIES.length - 1; i > 0; i--){
+    out[i] = Math.min(RARITIES[i].weight / denom, 1 - used);
+    used += out[i];
+  }
+  out[0] = Math.max(0, 1 - used);
+  return out;
+}
+// Loot-lichtstraal per zeldzaamheid (v5.3, eigen ontwerp): hoe hoger
+// de tier, hoe hoger/breder/feller de straal. Epic dungeon-wapens
+// krijgen de grootste magenta straal, zodat ze nooit te missen zijn.
+function lootBeamStyle(tier, epic){
+  if (epic) return { color:"#e879f9", height:178, width:17, alpha:0.5, ring:34 };
+  const r = RARITIES[tier];
+  if (!r || !r.beam) return null;
+  const t = Math.max(0, tier - 1); // wit=0 .. oranje=4
+  return { color:r.beam, height:56 + t*24, width:5 + t*2.6,
+           alpha:0.22 + t*0.07, ring:17 + t*4 };
+}
+// Verkoop-/ontmantelwaarde zoals de economie hem al gebruikte (v5.3
+// toont hem nu ook op de item-kaart).
+function itemSellValue(kind, tier, item){
+  const ilvl = item && item.itemLevel ? item.itemLevel : 0;
+  if (kind === "wapen") return 15 + tier*20 + ilvl*2;
+  if (kind === "kleding") return 10 + tier*15 + ilvl*2;
+  return Math.round(8 * (item && item.rarity ? item.rarity.mult : 1));
+}
 const STATS = [
   { id:"schade",       name:"schade",       base:2 },
   { id:"vuursnelheid", name:"vuursnelheid", base:0.15 },
@@ -107,8 +147,8 @@ const WEAPONS = [
   { id:"sniper",        name:"Sniper",        tier:4, damage:95,  fireRate:0.55, pellets:1, spread:0,    bulletSpeed:1575, pierce:5, aoe:0,  life:1.0, shake:4,   color:"#a5f3fc", desc:"Scherprechter: boort door alles" },
   { id:"raketwerper",   name:"Raketwerper",   tier:4, damage:58,  fireRate:0.85, pellets:1, spread:0.02, bulletSpeed:485,  pierce:1, aoe:107, life:1.6, shake:6,   color:"#ff7b1c", desc:"Hellepoort-raketten met splash" },
   { id:"minigun",       name:"Minigun",       tier:4, damage:4.6, fireRate:12.0, pellets:1, spread:0.16, bulletSpeed:810,  pierce:1, aoe:0,  life:0.85,shake:1.5, color:"#ffe08a", desc:"Beenderzaag: spin-up, dan kogelsproei", spinup:true },
-  { id:"railgun",       name:"Railgun",       tier:5, damage:145, fireRate:0.75, pellets:1, spread:0,    bulletSpeed:0,    pierce:99,aoe:0,  life:0,   shake:7,   color:"#22d3ee", desc:"Uniek: runenstraal door alles heen", hitscan:true },
-  { id:"plasma",        name:"Plasma-kanon",  tier:5, damage:27,  fireRate:3.0,  pellets:1, spread:0.04, bulletSpeed:585,  pierce:2, aoe:52, life:1.2, shake:3,   color:"#e879f9", desc:"Uniek: zielenplasma met splash" },
+  { id:"railgun",       name:"Railgun",       tier:5, damage:145, fireRate:0.75, pellets:1, spread:0,    bulletSpeed:0,    pierce:99,aoe:0,  life:0,   shake:7,   color:"#22d3ee", desc:"Legendarisch: runenstraal door alles heen", hitscan:true },
+  { id:"plasma",        name:"Plasma-kanon",  tier:5, damage:27,  fireRate:3.0,  pellets:1, spread:0.04, bulletSpeed:585,  pierce:2, aoe:52, life:1.2, shake:3,   color:"#e879f9", desc:"Legendarisch: zielenplasma met splash" },
   // --- Epic dungeon-wapens (v5.1): alleen uit hun eigen dungeon-baas,
   // nooit in de gewone lootpool/level-up. effect = element-effect op treffer.
   { id:"epic_kelder", name:"Kelderwachter", tier:4, epic:true, dungeon:"dorpskelder", damage:16, fireRate:4.2, pellets:1, spread:0.03, bulletSpeed:900, pierce:2, aoe:0, life:1.0, shake:2, color:"#fbbf24", desc:"EPIC (Dorpskelder): heilig licht, +40% vs demonen/elites", effect:{kind:"holy", eliteBonus:0.4} },
@@ -129,25 +169,35 @@ function epicWeaponForDungeon(dungeonId){ return EPIC_WEAPONS.find(w=>w.dungeon=
 // DPS als alle kogels raken (shotgun dus alleen van dichtbij).
 function weaponDPS(w){ return w.damage * w.pellets * w.fireRate; }
 // Score om te bepalen of een drop een upgrade is (AoE/doorboring telt mee).
-function weaponScore(w){
-  return weaponDPS(w) * (1 + Math.min(w.pierce-1,4)*0.12 + (w.aoe?0.35:0) + (w.epic?0.55:0)) + w.tier*4;
+function weaponScore(w, item){
+  const dps = item ? weaponItemDPS(w, item) : weaponDPS(w);
+  return dps * (1 + Math.min(w.pierce-1,4)*0.12 + (w.aoe?0.35:0) + (w.epic?0.55:0)) + w.tier*4;
 }
-function rollWeapon(rnd, luck, minTier){
+function rollWeapon(rnd, luck, minTier, opts){
+  opts = opts || {};
   let rarity = rollRarity(rnd, luck);
-  let tier = Math.max(rarity.id==="oranje"?5:RARITIES.indexOf(rarity), minTier||0);
-  // Grijs/wit hebben maar één wapen; val terug op dichtstbijzijnde tier met keuze.
+  let tier = Math.max(RARITIES.indexOf(rarity), minTier||0);
   let pool = weaponsForTier(tier);
   while (!pool.length && tier > 0){ tier--; pool = weaponsForTier(tier); }
   const weapon = pool[Math.floor(rnd()*pool.length)];
-  return { weapon, rarity: RARITIES[weapon.tier] };
+  // Elke drop is een uniek exemplaar: eigen schade-/snelheidsrol en
+  // affixen (v5.3). opts: { itemLevel, cls }.
+  const item = rollWeaponItem(weapon, rnd, opts);
+  return { weapon, rarity: RARITIES[weapon.tier], item };
 }
 // Effectieve stats: wapen × loot/upgrade-vermenigvuldigers × klassebonus.
-function effectiveWeapon(cls, weapon, stats){
+function effectiveWeapon(cls, weapon, stats, item, gear){
   const c = CLASSES[cls];
   const dmgMult = stats.damage / c.damage;
   const rateMult = stats.fireRate / c.fireRate;
-  let damage = weapon.damage * dmgMult;
-  let fireRate = weapon.fireRate * rateMult;
+  // Gerolde item-stats + affixen werken echt door (v5.3): basisrol,
+  // hoofdstat/socket-schade en aanvalsnelheid van alle uitrusting.
+  const rollDmg = item ? item.damageMult : 1;
+  const rollRate = item ? item.speedMult : 1;
+  const affixDmg = gear ? 1 + gear.mainDamage + gear.socketDamage : 1;
+  const affixRate = gear ? 1 + gear.attackSpeed : 1;
+  let damage = weapon.damage * rollDmg * affixDmg * dmgMult;
+  let fireRate = weapon.fireRate * rollRate * affixRate * rateMult;
   let pierce = weapon.pierce;
   if (cls === "ridder") damage *= 1.15;
   if (cls === "jager"){ fireRate *= 1.15; if (pierce < 99) pierce += 1; }
@@ -185,18 +235,32 @@ function clothingBonus(slot, tier){
   else if (slot==="extra"){ b.magnet = 9*mult; b.gold = 0.03*mult; }     // oranje: +126 magneet, +42% goud
   return b;
 }
-function makeClothing(slot, tier){
-  return { slot, tier, name: CLOTHING[slot].names[tier], rarity: RARITIES[tier],
-           bonus: clothingBonus(slot, tier) };
+function makeClothing(slot, tier, opts){
+  opts = opts || {};
+  const rnd = opts.rnd || null;
+  const itemLevel = Math.max(1, Math.round(opts.itemLevel || (tier*3 + 1)));
+  const bonus = clothingBonus(slot, tier);
+  const bonusRoll = rnd ? 0.85 + rnd()*0.35 : 1; // spreiding op de slot-bonus
+  for (const k in bonus) bonus[k] *= bonusRoll;
+  const item = { slot, tier, name: CLOTHING[slot].names[tier],
+    rarity: RARITIES[tier], bonus, bonusRoll, itemLevel,
+    armor: clothingArmor(slot, tier, itemLevel, rnd ? 0.85 + rnd()*0.35 : 1),
+    affixes: rollAffixes(rnd || (()=>0.5), tier, itemLevel, opts.cls, "kleding") };
+  if (rnd && tier >= 3 && tier < 5)
+    item.name += " " + ITEM_SUFFIXES[Math.floor(rnd()*ITEM_SUFFIXES.length)];
+  return item;
 }
-function rollClothing(rnd, luck, minTier){
+function rollClothing(rnd, luck, minTier, opts){
+  opts = opts || {};
   const rarity = rollRarity(rnd, luck);
   const tier = Math.max(RARITIES.indexOf(rarity), minTier||0);
   const slot = CLOTHING_SLOTS[Math.floor(rnd()*CLOTHING_SLOTS.length)];
-  return makeClothing(slot, tier);
+  return makeClothing(slot, tier,
+    { rnd, cls:opts.cls, itemLevel:opts.itemLevel });
 }
 function clothingSummary(item){
-  const b = item.bonus, parts = [];
+  ensureClothingItem(item);
+  const b = item.bonus, parts = ["pantser " + item.armor];
   if (b.crit) parts.push("+"+Math.round(b.crit*100)+"% kritiek");
   if (b.maxHP) parts.push("+"+Math.round(b.maxHP)+" max HP, -"+Math.round(b.reduction*100)+"% schade");
   if (b.moveSpeed) parts.push("+"+Math.round(b.moveSpeed)+" snelheid");
@@ -209,13 +273,29 @@ function clothingSummary(item){
 // Totale kledingbonus van een outfit {slot: item|null}, met caps.
 function outfitBonus(outfit){
   const total = { maxHP:0, moveSpeed:0, fireRate:0, magnet:0, crit:0, reduction:0, gold:0 };
+  let armorTotal = 0;
   for (const slot of CLOTHING_SLOTS){
     const item = outfit && outfit[slot];
     if (!item) continue;
+    ensureClothingItem(item);
     for (const k in total) total[k] += item.bonus[k] || 0;
+    armorTotal += item.armor || 0;
+    // Defensieve/utility-affixen van kleding (v5.3); offensieve
+    // affixen tellen mee via affixTotals in het gevecht.
+    for (const a of item.affixes){
+      if (a.id === "life") total.maxHP += a.value;
+      else if (a.id === "resistance") total.reduction += a.value;
+      else if (a.id === "moveSpeed") total.moveSpeed += a.value;
+      else if (a.id === "magnet") total.magnet += a.value;
+      else if (a.id === "gold") total.gold += a.value;
+      else if (a.id === "socket") total.reduction += a.value * 0.6;
+    }
     if (slot==="extra" && item.tier===5) total.moveSpeed += 24; // cape: +10% van ~236
   }
-  // Eenvoudige set-bonus (v4.0): 3+ stukken van runisch (tier 3) of
+  total.armor = armorTotal;
+  // Pantser -> schade-reductie met afnemende meeropbrengst.
+  total.reduction += armorTotal / (armorTotal + 520) * 0.5;
+  // Eenvoudige set-bonus (v4.0): 3+ stukken van zeldzaam (tier 3) of
   // beter vormen de "Asgrauw-set": +5% kritiek, -5% schade, +30 magneet.
   const setPieces = CLOTHING_SLOTS.filter(slot =>
     outfit && outfit[slot] && outfit[slot].tier >= 3).length;
@@ -225,6 +305,190 @@ function outfitBonus(outfit){
   total.crit = Math.min(total.crit, 0.5);
   total.reduction = Math.min(total.reduction, 0.45);
   return total;
+}
+
+// ---------- Unieke item-rolls & affixen (v5.3) ----------
+// Elke gedropte wapen-/kledingdrop is een uniek exemplaar: basisrol
+// met spreiding (schade/aanvalsnelheid of pantser), een item level
+// en 1-5 affixen uit een pool, geschaald met kwaliteit + item level.
+// Alles werkt echt door in gevechten (effectiveWeapon, damageEnemy,
+// outfitBonus). Eigen systeem en namen; alleen het idee is geleend.
+const MAIN_STATS = {
+  ridder:   { name:"Kracht",       icon:"💪" },
+  tovenaar: { name:"Intellect",    icon:"🔮" },
+  jager:    { name:"Behendigheid", icon:"🏹" },
+};
+const ITEM_SUFFIXES = ["van de Bloedmaan", "van de Asgrauwe Kroon",
+  "van de Verloren Dageraad", "van de Stille Diepte",
+  "van de Gouden Storm", "van de Nachtwacht", "van de IJzeren Eed"];
+const AFFIX_DEFS = {
+  main:       { icon:"💪", kind:"flat", label:(a)=>"+" + Math.round(a.value) + " " + (a.stat || "Kracht") },
+  critChance: { icon:"✦", kind:"pct", min:0.012, max:0.03, cap:0.06,
+                label:(a)=>"+" + fmtPct(a.value) + "% kritieke kans" },
+  critDamage: { icon:"💥", kind:"pct", min:0.08, max:0.2, cap:0.42,
+                label:(a)=>"+" + fmtPct(a.value) + "% kritieke schade" },
+  attackSpeed:{ icon:"🎯", kind:"pct", min:0.02, max:0.05, cap:0.09,
+                label:(a)=>"+" + fmtPct(a.value) + "% aanvalsnelheid" },
+  closeDamage:{ icon:"🗡️", kind:"pct", min:0.05, max:0.13, cap:0.26,
+                label:(a)=>"+" + fmtPct(a.value) + "% schade tegen nabije vijanden" },
+  healthyDamage:{ icon:"❤️‍🔥", kind:"pct", min:0.05, max:0.14, cap:0.28,
+                label:(a)=>"+" + fmtPct(a.value) + "% schade tegen gezonde vijanden" },
+  vulnerable: { icon:"🎯", kind:"pct", min:0.04, max:0.11, cap:0.22,
+                label:(a)=>"Treffers maken kwetsbaar: +" + fmtPct(a.value) + "% schade" },
+  lifeOnHit:  { icon:"🩸", kind:"flat1", min:0.25, max:0.8, cap:2,
+                label:(a)=>"+" + fmtNum(a.value) + " leven per treffer" },
+  life:       { icon:"❤️", kind:"flat", label:(a)=>"+" + Math.round(a.value) + " leven" },
+  resistance: { icon:"🛡️", kind:"pct", min:0.01, max:0.025, cap:0.05,
+                label:(a)=>"+" + fmtPct(a.value) + "% weerstand (minder schade)" },
+  moveSpeed:  { icon:"👢", kind:"flat", label:(a)=>"+" + Math.round(a.value) + " loopsnelheid" },
+  magnet:     { icon:"🧲", kind:"flat", label:(a)=>"+" + Math.round(a.value) + " magneetstraal" },
+  gold:       { icon:"🪙", kind:"pct", min:0.04, max:0.1, cap:0.2,
+                label:(a)=>"+" + fmtPct(a.value) + "% goud" },
+  socket:     { icon:"💎", kind:"pct", min:0.03, max:0.06, cap:0.12,
+                label:(a)=>"Socket met edelsteen: +" + fmtPct(a.value) + "% kracht" },
+};
+function fmtPct(v){ return fmtNum(Math.round(v*1000)/10); }
+const WEAPON_AFFIX_POOL = ["main","main","critChance","critDamage",
+  "attackSpeed","closeDamage","healthyDamage","vulnerable","lifeOnHit","socket"];
+const CLOTHING_AFFIX_POOL = ["main","main","critChance","critDamage",
+  "attackSpeed","life","life","resistance","moveSpeed","magnet","gold",
+  "closeDamage","healthyDamage","vulnerable","socket"];
+function affixCountForTier(tier){ return [1,2,3,3,4,5][Math.max(0,Math.min(5,tier))]; }
+function rollAffixes(rnd, tier, itemLevel, cls, kind){
+  const main = MAIN_STATS[cls] || MAIN_STATS.ridder;
+  const pool = (kind === "wapen" ? WEAPON_AFFIX_POOL : CLOTHING_AFFIX_POOL).slice();
+  const scale = (0.72 + tier*0.17) * (1 + Math.min(40, itemLevel)*0.016);
+  const out = [], used = new Set();
+  const count = affixCountForTier(tier);
+  let guard = 0;
+  while (out.length < count && pool.length && guard++ < 60){
+    const idx = Math.floor(rnd()*pool.length);
+    const id = pool.splice(idx, 1)[0];
+    if (used.has(id)) continue;
+    used.add(id);
+    const def = AFFIX_DEFS[id];
+    let value;
+    if (id === "main")
+      value = Math.round((7 + itemLevel*2.1) * (0.65 + tier*0.28) * (0.8 + rnd()*0.45));
+    else if (id === "life")
+      value = Math.round((10 + itemLevel*3) * (0.6 + tier*0.3) * (0.8 + rnd()*0.45));
+    else if (id === "moveSpeed")
+      value = Math.round((4 + rnd()*7) * scale);
+    else if (id === "magnet")
+      value = Math.round((12 + rnd()*26) * scale);
+    else
+      value = Math.min(def.cap,
+        (def.min + rnd()*(def.max - def.min)) * scale * (0.85 + rnd()*0.3));
+    const affix = { id, value };
+    if (id === "main"){ affix.stat = main.name; affix.icon = main.icon; }
+    out.push(affix);
+  }
+  return out;
+}
+function affixLabel(a){
+  const def = AFFIX_DEFS[a.id];
+  if (!def) return ["✦", a.id];
+  return [a.icon || def.icon, def.label(a)];
+}
+function clothingArmor(slot, tier, itemLevel, roll){
+  const factor = { romp:1.5, hoofd:1.1, handen:0.8, voeten:0.8, extra:0.9 }[slot] || 1;
+  return Math.max(1, Math.round(
+    (5 + itemLevel*2.6) * (0.55 + tier*0.34) * factor * (roll || 1)));
+}
+// Uniek wapen-exemplaar rollen (of netjes standaard voor oude items).
+function rollWeaponItem(weapon, rnd, opts){
+  opts = opts || {};
+  const itemLevel = Math.max(1, Math.round(opts.itemLevel || (weapon.tier*3 + 1)));
+  const item = { weaponId:weapon.id, tier:weapon.tier, itemLevel,
+    damageMult: Math.min(1.35,
+      (0.86 + rnd()*0.3) * (1 + weapon.tier*0.015) *
+      (1 + Math.min(30, itemLevel)*0.006)),
+    speedMult: 0.94 + rnd()*0.14,
+    affixes: rollAffixes(rnd, weapon.tier, itemLevel, opts.cls, "wapen"),
+    name: weapon.name };
+  if (weapon.tier >= 3 && !weapon.epic)
+    item.name += " " + ITEM_SUFFIXES[Math.floor(rnd()*ITEM_SUFFIXES.length)];
+  return item;
+}
+function defaultWeaponItem(weapon, itemLevel, cls){
+  return rollWeaponItem(weapon, ()=>0.5, { itemLevel, cls });
+}
+// Oude items (van vóór v5.3) krijgen nette standaard-rolls.
+function ensureWeaponItem(weapon, item){
+  if (item && Array.isArray(item.affixes) &&
+      typeof item.damageMult === "number" && typeof item.speedMult === "number")
+    return item;
+  return defaultWeaponItem(weapon, item && item.itemLevel, item && item.cls);
+}
+function ensureClothingItem(item){
+  if (!item) return item;
+  if (!item.bonus) item.bonus = clothingBonus(item.slot, item.tier);
+  if (!item.itemLevel) item.itemLevel = item.tier*3 + 1;
+  if (!item.armor) item.armor = clothingArmor(item.slot, item.tier, item.itemLevel, 1);
+  if (!Array.isArray(item.affixes))
+    item.affixes = rollAffixes(()=>0.5, item.tier, item.itemLevel, null, "kleding");
+  if (!item.rarity) item.rarity = RARITIES[item.tier];
+  return item;
+}
+// Totale offensieve affix-bonussen van wapen + outfit, met caps.
+function affixTotals(weaponItem, outfit){
+  const t = { main:0, mainDamage:0, critChance:0, critDamage:0,
+    attackSpeed:0, closeDamage:0, healthyDamage:0, vulnerable:0,
+    lifeOnHit:0, socketDamage:0 };
+  const add = (affixes)=>{
+    for (const a of affixes || []){
+      if (a.id === "main") t.main += a.value;
+      else if (a.id === "socket") t.socketDamage += a.value;
+      else if (t[a.id] !== undefined) t[a.id] += a.value;
+    }
+  };
+  if (weaponItem) add(weaponItem.affixes);
+  for (const slot of CLOTHING_SLOTS){
+    const item = outfit && outfit[slot];
+    if (item) add(ensureClothingItem(item).affixes);
+  }
+  t.mainDamage = Math.min(0.6, t.main * 0.0015); // +0,15% schade per punt
+  t.critChance = Math.min(0.35, t.critChance);
+  t.critDamage = Math.min(1.5, t.critDamage);
+  t.attackSpeed = Math.min(0.4, t.attackSpeed);
+  t.closeDamage = Math.min(0.7, t.closeDamage);
+  t.healthyDamage = Math.min(0.8, t.healthyDamage);
+  t.vulnerable = Math.min(0.7, t.vulnerable);
+  t.lifeOnHit = Math.min(3, t.lifeOnHit);
+  t.socketDamage = Math.min(0.25, t.socketDamage);
+  return t;
+}
+// Sheet-DPS van een gerold exemplaar: basisrol + hoofdstat/socket +
+// aanvalsnelheid + verwachte kritiek (voorwaardelijke affixen zoals
+// nabij/gezond staan apart op de kaart).
+function weaponItemDPS(weapon, item){
+  item = ensureWeaponItem(weapon, item);
+  const own = affixTotals(item, null);
+  return weapon.damage * item.damageMult * weapon.pellets *
+    weapon.fireRate * item.speedMult *
+    (1 + own.mainDamage + own.socketDamage) *
+    (1 + own.attackSpeed) *
+    (1 + own.critChance * (1 + own.critDamage));
+}
+function clothingScore(item){
+  ensureClothingItem(item);
+  const b = item.bonus;
+  let score = item.armor*1.6 + item.tier*18 +
+    b.maxHP*0.5 + b.crit*800 + b.reduction*900 + b.moveSpeed +
+    b.magnet*0.3 + b.gold*100 + b.fireRate*120;
+  for (const a of item.affixes){
+    if (a.id === "main") score += a.value*0.35;
+    else if (a.id === "critChance") score += a.value*900;
+    else if (a.id === "critDamage") score += a.value*55;
+    else if (a.id === "attackSpeed") score += a.value*650;
+    else if (a.id === "life") score += a.value*0.7;
+    else if (a.id === "resistance" || a.id === "socket") score += a.value*900;
+    else if (a.id === "moveSpeed") score += a.value*1.2;
+    else if (a.id === "magnet") score += a.value*0.25;
+    else if (a.id === "gold") score += a.value*80;
+    else score += a.value*120; // nabij/gezond/kwetsbaar
+  }
+  return score;
 }
 
 const UPGRADES = [
@@ -238,7 +502,8 @@ const UPGRADES = [
 function upgradeTitle(u, cls) {
   if (u.id === "granaat") return "💣 Handgranaat: " + u.grenade.title +
     " — " + u.grenade.desc;
-  if (u.id === "wapen") return "🔫 Nieuw wapen: " + u.weapon.name +
+  if (u.id === "wapen") return "🔫 Nieuw wapen: " +
+    ((u.item && u.item.name) || u.weapon.name) +
     " (" + RARITIES[u.weapon.tier].name + ") — " + u.weapon.desc;
   if (u.id === "kleding") return CLOTHING[u.clothing.slot].icon + " " +
     clothingSummary(u.clothing) + " [" + u.clothing.rarity.name + "]";
@@ -410,7 +675,8 @@ function applyUpgrade(u, s){
   else if (u.id === "extra") s.projectiles = Math.min(6, s.projectiles + 1);
   applyCaps(s);
 }
-function rollChoices(rnd, currentWeaponId, outfit, grenade){
+function rollChoices(rnd, currentWeaponId, outfit, grenade, opts){
+  opts = opts || {};
   const pool = UPGRADES.slice(); const out = [];
   for (let i = 0; i < 3; i++) out.push(pool.splice(Math.floor(rnd()*pool.length),1)[0]);
   // 28% kans: één keuze wordt een wapen van één tier hoger dan je huidige
@@ -424,13 +690,17 @@ function rollChoices(rnd, currentWeaponId, outfit, grenade){
     const candidates = weaponsForTier(tier).filter(w=>w.id!==cur.id);
     if (candidates.length){
       const weapon = candidates[Math.floor(rnd()*candidates.length)];
-      out[Math.floor(rnd()*3)] = { id:"wapen", weapon };
+      out[Math.floor(rnd()*3)] = { id:"wapen", weapon,
+        item: rollWeaponItem(weapon, rnd,
+          { itemLevel:opts.itemLevel, cls:opts.cls }) };
     }
   } else if (roll < 0.48){
     const slot = CLOTHING_SLOTS[Math.floor(rnd()*CLOTHING_SLOTS.length)];
     const curTier = outfit && outfit[slot] ? outfit[slot].tier : -1;
     const tier = Math.min(5, Math.max(2, curTier + 1));
-    out[Math.floor(rnd()*3)] = { id:"kleding", clothing: makeClothing(slot, tier) };
+    out[Math.floor(rnd()*3)] = { id:"kleding",
+      clothing: makeClothing(slot, tier,
+        { rnd, itemLevel:opts.itemLevel, cls:opts.cls }) };
   } else if (roll < 0.73 && grenade){
     const avail = availableGrenadeUpgrades(grenade);
     if (avail.length)
@@ -579,16 +849,16 @@ function shinyBonus(kind){
 const WORLD_W = 21000, WORLD_H = 21000, ZONE_SIZE = 5250; // ZONE_SIZE: legacy-maat
 const WORLD_START = { x: WORLD_W/2, y: WORLD_H/2 };
 const ZONES = [
-  { id:"grafvelden",   name:"Grafvelden",          icon:"🪦", x:3300,  y:3300,  ground:["#3a3f35","#2f332c"], accent:"#a8a29e", decor:"grafsteen", danger:1.25, weather:"mist" },
-  { id:"donkerwoud",   name:"Donker Woud",         icon:"🌲", x:10500,  y:2700,  ground:["#1e2b22","#18231c"], accent:"#4ade80", decor:"dodeboom",  danger:1.20, weather:"regen" },
-  { id:"sneeuwbergen", name:"Besneeuwde Bergen",   icon:"🏔️", x:17700, y:3300,  ground:["#5b6672","#4c565f"], accent:"#bae6fd", decor:"den",       danger:1.35, weather:"sneeuw" },
-  { id:"moeras",       name:"Giftig Moeras",       icon:"🐸", x:3000,  y:9000,  ground:["#2e3a2a","#25301f"], accent:"#84cc16", decor:"moerasboom",danger:1.20, weather:"mist" },
-  { id:"somberdorp",   name:"Somberdorp",          icon:"🏚️", x:10500,  y:10500,  ground:["#3d3830","#332f28"], accent:"#f59e0b", decor:"lantaarn",  danger:1.00, weather:"mist" },
-  { id:"woestijn",     name:"Woestijn der Tombes", icon:"🏜️", x:18000, y:6000,  ground:["#6b5636","#5d4b2e"], accent:"#fbbf24", decor:"tombe",     danger:1.30, weather:"zand" },
-  { id:"kathedraal",   name:"Ruïnes & Kathedraal", icon:"⛪", x:18300, y:10500,  ground:["#3f3d44","#34323a"], accent:"#c084fc", decor:"zuil",      danger:1.40, weather:"mist" },
-  { id:"jungle",       name:"Verdoemde Jungle",    icon:"🌴", x:3300,  y:17700, ground:["#1f3320","#192a1a"], accent:"#22c55e", decor:"jungleboom",danger:1.30, weather:"regen" },
-  { id:"slagveld",     name:"Slagveld",            icon:"⚔️", x:10500,  y:18600, ground:["#44352e","#382c26"], accent:"#ef4444", decor:"slagveld",  danger:1.35, weather:"as" },
-  { id:"hellevlakte",  name:"Lava-Hellevlakte",    icon:"🌋", x:18000, y:16500, ground:["#3a2320","#2f1c1a"], accent:"#ff5a1c", decor:"lava",      danger:1.50, weather:"as" },
+  { id:"grafvelden",   name:"Grafvelden",          icon:"🪦", x:3300,  y:3300,  ground:["#454033","#38332a"], accent:"#a8a29e", decor:"grafsteen", danger:1.25, weather:"mist" },
+  { id:"donkerwoud",   name:"Donker Woud",         icon:"🌲", x:10500,  y:2700,  ground:["#243324","#1c2a20"], accent:"#4ade80", decor:"dodeboom",  danger:1.20, weather:"regen" },
+  { id:"sneeuwbergen", name:"Besneeuwde Bergen",   icon:"🏔️", x:17700, y:3300,  ground:["#6b7280","#59636e"], accent:"#bae6fd", decor:"den",       danger:1.35, weather:"sneeuw" },
+  { id:"moeras",       name:"Giftig Moeras",       icon:"🐸", x:3000,  y:9000,  ground:["#37402c","#2d3624"], accent:"#84cc16", decor:"moerasboom",danger:1.20, weather:"mist" },
+  { id:"somberdorp",   name:"Somberdorp",          icon:"🏚️", x:10500,  y:10500,  ground:["#4a4034","#3d352b"], accent:"#f59e0b", decor:"lantaarn",  danger:1.00, weather:"mist" },
+  { id:"woestijn",     name:"Woestijn der Tombes", icon:"🏜️", x:18000, y:6000,  ground:["#7a623c","#685434"], accent:"#fbbf24", decor:"tombe",     danger:1.30, weather:"zand" },
+  { id:"kathedraal",   name:"Ruïnes & Kathedraal", icon:"⛪", x:18300, y:10500,  ground:["#4a423e","#3d3633"], accent:"#c084fc", decor:"zuil",      danger:1.40, weather:"mist" },
+  { id:"jungle",       name:"Verdoemde Jungle",    icon:"🌴", x:3300,  y:17700, ground:["#273a26","#20301f"], accent:"#22c55e", decor:"jungleboom",danger:1.30, weather:"regen" },
+  { id:"slagveld",     name:"Slagveld",            icon:"⚔️", x:10500,  y:18600, ground:["#503c30","#423127"], accent:"#ef4444", decor:"slagveld",  danger:1.35, weather:"as" },
+  { id:"hellevlakte",  name:"Lava-Hellevlakte",    icon:"🌋", x:18000, y:16500, ground:["#452a24","#38211d"], accent:"#ff5a1c", decor:"lava",      danger:1.50, weather:"as" },
 ];
 function zoneById(id){ return ZONES.find(z=>z.id===id) || ZONES.find(z=>z.id==="somberdorp"); }
 // Dichtstbijzijnde + op-een-na-dichtstbijzijnde zone (voor kleur-menging).
@@ -734,7 +1004,7 @@ const DUNGEONS = [
 function dungeonById(id){ return DUNGEONS.find(d => d.id === id) || null; }
 function dungeonWaveSize(def, wave){ return 5 + wave*3 + def.waves; }
 function dungeonReward(def){
-  // Gegarandeerd runisch+ (luck 0.55) plus vaste goudbonus en het
+  // Betere kwaliteit-kansen (luck 0.55) plus vaste goudbonus en het
   // epic wapen van deze dungeon (v5.1).
   const epic = epicWeaponForDungeon(def.id);
   return { gold: def.gold, luck: 0.55, epicWeaponId: epic ? epic.id : null };
@@ -1116,12 +1386,104 @@ function dropLabel(d){
   if (!d) return null;
   if (d.type === "wapen") return d.weapon.epic
       ? { text:"★ EPIC: " + d.weapon.name, color:"#e879f9" }
-      : { text:d.weapon.name, color:d.rarity.color };
+      : { text:(d.item && d.item.name) || d.weapon.name, color:d.rarity.color };
   if (d.type === "kleding") return { text:d.clothing.name, color:d.rarity.color };
   if (d.type === "loot") return { text:d.item.name, color:d.rarity.color };
   if (d.type === "gold") return { text:Math.round(d.value) + " goud", color:"#ffd94a" };
   if (d.type === "drankje") return { text:"Levensdrankje", color:"#f87171" };
   return null; // xp-sterretjes krijgen geen label (te veel ruis)
+}
+
+// ---------- Item-kaarten (v5.3) ----------
+// Pure kaartgegevens voor de rijke item-kaart (versierde rand in
+// zeldzaamheidskleur, icoon, DPS/stats met iconen, affixen,
+// verkoopwaarde). Eigen ontwerp; tekenen gebeurt in drawItemCard.
+const EFFECT_TEXT = {
+  holy:"Heilig licht: extra schade tegen demonen en bazen",
+  knockback:"Botten splinteren: zware knockback bij elke treffer",
+  poison:"Gif vreet door: schade over tijd en vertraging",
+  freeze:"Vorst: treffers vertragen en bevriezen groepen",
+  burn:"Vlammen: vijanden blijven branden na een treffer",
+  lifesteal:"Doornen drinken mee: een deel van de schade geneest je",
+  chain:"Schaduwbliksem kettingt door naar nabije vijanden",
+  crit:"Bloedkritiek: veel grotere kans op kritieke treffers",
+};
+function fmtNum(v){
+  const r = Math.round(v*10)/10;
+  return Number.isInteger(r) ? String(r) : String(r).replace(".", ",");
+}
+function weaponCardData(weapon, rarity, currentWeapon, item, currentItem){
+  item = ensureWeaponItem(weapon, item);
+  const dps = weaponItemDPS(weapon, item);
+  const curDps = currentWeapon
+    ? weaponItemDPS(currentWeapon, ensureWeaponItem(currentWeapon, currentItem))
+    : null;
+  const dmg = weapon.damage * item.damageMult;
+  const stats = [
+    ["⚔️", fmtNum(dmg*0.85) + "–" + fmtNum(dmg*1.15) + " schade per treffer" +
+           (weapon.pellets > 1 ? " × " + weapon.pellets + " kogels" : "")],
+    ["🎯", fmtNum(weapon.fireRate * item.speedMult) + " schoten per seconde"],
+  ];
+  if (weapon.pierce > 1)
+    stats.push(["➶", weapon.pierce >= 99 ? "Doorboort alles"
+                                         : "Doorboort " + weapon.pierce + " vijanden"]);
+  if (weapon.aoe) stats.push(["💥", "Explosiestraal " + Math.round(weapon.aoe)]);
+  if (weapon.spinup) stats.push(["🌀", "Spin-up: steeds sneller vuren"]);
+  if (weapon.hitscan) stats.push(["⚡", "Raakt instant, over de hele lijn"]);
+  for (const a of item.affixes) stats.push(affixLabel(a));
+  const affixes = [weapon.desc];
+  if (weapon.effect && EFFECT_TEXT[weapon.effect.kind])
+    affixes.push(EFFECT_TEXT[weapon.effect.kind]);
+  return { kind:"wapen", title:item.name, weaponId:weapon.id,
+    subtitle:(weapon.epic ? "★ Epic dungeon-wapen" : "Wapen") + " • " +
+      rarity.name + " • item level " + item.itemLevel,
+    color:weapon.epic ? "#e879f9" : rarity.color, tier:weapon.tier,
+    power:Math.round(dps), powerLabel:"DPS", powerIcon:"⚔️",
+    powerDeltaPct:curDps ? Math.round((dps/curDps - 1) * 100) : null,
+    dps:Math.round(dps),
+    dpsDeltaPct:curDps ? Math.round((dps/curDps - 1) * 100) : null,
+    stats, affixes, sell:itemSellValue("wapen", weapon.tier, item) };
+}
+function clothingCardData(item, currentItem){
+  ensureClothingItem(item);
+  if (currentItem) ensureClothingItem(currentItem);
+  const b = item.bonus, stats = [];
+  if (b.crit) stats.push(["✦", "+" + fmtPct(b.crit) + "% kritieke kans"]);
+  if (b.maxHP) stats.push(["❤️", "+" + Math.round(b.maxHP) + " max HP"]);
+  if (b.reduction) stats.push(["🛡️", "-" + fmtPct(b.reduction) + "% ontvangen schade"]);
+  if (b.moveSpeed) stats.push(["👢", "+" + Math.round(b.moveSpeed) + " loopsnelheid"]);
+  if (b.fireRate) stats.push(["🎯", "+" + fmtNum(b.fireRate) + " vuursnelheid"]);
+  if (b.magnet) stats.push(["🧲", "+" + Math.round(b.magnet) + " magneetstraal"]);
+  if (b.gold) stats.push(["🪙", "+" + fmtPct(b.gold) + "% goud"]);
+  for (const a of item.affixes) stats.push(affixLabel(a));
+  const affixes = [CLOTHING[item.slot].desc];
+  if (item.tier === 5 && item.slot === "hoofd")
+    affixes.push("Overleef één dodelijke klap");
+  if (item.tier === 5 && item.slot === "extra")
+    affixes.push("Cape van de nacht: +10% loopsnelheid");
+  if (currentItem && currentItem !== item)
+    affixes.push("Nu gedragen: " + currentItem.name +
+      " (pantser " + currentItem.armor + ")");
+  return { kind:"kleding", title:item.name, icon:CLOTHING[item.slot].icon,
+    subtitle:CLOTHING[item.slot].label + " • " + item.rarity.name +
+      " • item level " + item.itemLevel,
+    color:item.rarity.color, tier:item.tier,
+    power:item.armor, powerLabel:"Pantser", powerIcon:"🛡️",
+    powerDeltaPct:(currentItem && currentItem.armor)
+      ? Math.round((item.armor/currentItem.armor - 1) * 100) : null,
+    dps:null, dpsDeltaPct:null,
+    stats, affixes, sell:itemSellValue("kleding", item.tier, item) };
+}
+function lootCardData(item){
+  const v = Math.round(item.bonus*100)/100;
+  return { kind:"loot", title:item.name, icon:"✨",
+    subtitle:"Schat • " + item.rarity.name,
+    color:item.rarity.color, tier:RARITIES.indexOf(item.rarity),
+    power:null, powerLabel:null, powerIcon:null, powerDeltaPct:null,
+    dps:null, dpsDeltaPct:null,
+    stats:[["✦", "+" + fmtNum(v) + " " + item.stat.name + " (blijvend)"]],
+    affixes:["Wordt direct toegepast zodra je hem oppakt"],
+    sell:itemSellValue("loot", RARITIES.indexOf(item.rarity), item) };
 }
 const POTION_HEAL_FRAC = 0.35;
 function potionHeal(maxHP){ return Math.round(maxHP * POTION_HEAL_FRAC); }
@@ -1223,7 +1585,13 @@ if (typeof module !== "undefined" && module.exports) {
     ELITE_NAMES, eliteNameFor, zoneById, nearestZones,
     STORY_QUESTS, activeStoryQuest, storyQuestForNpc, acceptStoryQuest,
     advanceStoryQuest, turnInStoryQuest, storyQuestTarget,
-    storyQuestTrackerText, dropLabel, POTION_HEAL_FRAC, potionHeal,
+    storyQuestTrackerText, dropLabel, lootBeamStyle, itemSellValue,
+    weaponCardData, clothingCardData, lootCardData, EFFECT_TEXT,
+    qualityChances, MAIN_STATS, AFFIX_DEFS, affixCountForTier, rollAffixes,
+    affixLabel, clothingArmor, rollWeaponItem, defaultWeaponItem,
+    ensureWeaponItem, ensureClothingItem, affixTotals, weaponItemDPS,
+    clothingScore,
+    POTION_HEAL_FRAC, potionHeal,
     rollPotionDrop, OLD_ZONE_MAP, defaultSave, sanitizeSave, migrateSave };
 }
 </script>
@@ -1231,25 +1599,121 @@ if (typeof module !== "undefined" && module.exports) {
 "use strict";
 /* ---------- Spel (canvas) ---------- */
 const canvas = document.getElementById("game");
-const ctx = canvas.getContext("2d");
-// Interne resolutie 1.5x de logische arena 1280x720 = exact 1920x1080:
-// schermvullend en scherp op een 1080p-monitor. Op Steam Deck
-// (1280x800) schaalt het beeld naar 1280x720, met de lucht/gras-
-// achtergrond als nette vulling boven/onder.
-const RENDER_SCALE = RENDER_W / ARENA_W; // 1.5
+let ctx = canvas.getContext("2d");
+// Interne resolutie past zich aan het scherm aan (v5.2): nooit meer
+// pixels renderen dan er getoond worden. Schermvullend 1080p = 1.5x
+// (1920x1080, scherp), in een itch.io-embed van 1280x720 = 1.0x
+// (1280x720) — dat scheelt daar 2,25x vulwerk per frame. Bij aanhou-
+// dende lage FPS schaalt de auto-kwaliteit verder terug (zie frame()).
+let RENDER_SCALE = RENDER_W / ARENA_W; // start 1.5, fitCanvas stelt bij
+let renderCap = 1.5;      // max schaal die het scherm zinvol toont
+let qualityCooldown = 0;  // frames wachten tussen kwaliteitsstappen
 ctx.imageSmoothingEnabled = false;
+function applyRenderScale(scale){
+  scale = Math.max(0.7, Math.min(1.5, scale));
+  if (Math.abs(scale - RENDER_SCALE) < 0.01 &&
+      canvas.width === Math.round(ARENA_W*scale)) return;
+  RENDER_SCALE = scale;
+  canvas.width = Math.round(ARENA_W*RENDER_SCALE);
+  canvas.height = Math.round(ARENA_H*RENDER_SCALE);
+  ctx.imageSmoothingEnabled = false;
+  // Caches die op de oude schaal zijn voorgerenderd opnieuw laten maken.
+  arenaCanvas = null; vignetteCanvas = null; dungeonGroundCache = null;
+  chunkGroundCache.clear();
+  for (const k in zoneCellsCache) delete zoneCellsCache[k];
+}
 function makeCanvas(w, h){
   const c = document.createElement("canvas");
   c.width = w; c.height = h;
   return c;
+}
+// Gloed als voorgerenderde sprite (v5.2): een radiale gradient per
+// fakkel/mistbank/vijand per frame is in de browser erg duur. Eén
+// sprite per kleur, daarna alleen nog drawImage met alpha/schaal.
+const glowCache = {};
+function glowSprite(r, g, b){
+  const key = r + "," + g + "," + b;
+  if (glowCache[key]) return glowCache[key];
+  const c = makeCanvas(128, 128), g2 = c.getContext("2d");
+  const grad = g2.createRadialGradient(64, 64, 2, 64, 64, 64);
+  grad.addColorStop(0, "rgba(" + key + ",1)");
+  grad.addColorStop(0.55, "rgba(" + key + ",0.45)");
+  grad.addColorStop(1, "rgba(" + key + ",0)");
+  g2.fillStyle = grad; g2.fillRect(0, 0, 128, 128);
+  glowCache[key] = c;
+  return c;
+}
+function drawGlow(x, y, radius, rgb, alpha, squashY){
+  ctx.globalAlpha = alpha;
+  const ry = radius * (squashY || 1);
+  ctx.drawImage(glowSprite(rgb[0], rgb[1], rgb[2]),
+                x - radius, y - ry, radius*2, ry*2);
+  ctx.globalAlpha = 1;
+}
+
+
+// Loot-lichtstraal als voorgerenderde sprite (v5.3): verticaal
+// vervagend, horizontaal zacht; één sprite per kleur, daarna alleen
+// drawImage — geen gradient per drop per frame.
+const beamCache = {};
+function beamSprite(color){
+  if (beamCache[color]) return beamCache[color];
+  const c = makeCanvas(64, 256), g = c.getContext("2d");
+  const rgb = hexRgb(color).join(",");
+  const v = g.createLinearGradient(0, 256, 0, 0);
+  v.addColorStop(0, "rgba(" + rgb + ",0.95)");
+  v.addColorStop(0.55, "rgba(" + rgb + ",0.45)");
+  v.addColorStop(1, "rgba(" + rgb + ",0)");
+  g.fillStyle = v; g.fillRect(0, 0, 64, 256);
+  g.globalCompositeOperation = "destination-in";
+  const hz = g.createLinearGradient(0, 0, 64, 0);
+  hz.addColorStop(0, "rgba(0,0,0,0)");
+  hz.addColorStop(0.5, "rgba(0,0,0,1)");
+  hz.addColorStop(1, "rgba(0,0,0,0)");
+  g.fillStyle = hz; g.fillRect(0, 0, 64, 256);
+  // Felle kern in het midden.
+  g.globalCompositeOperation = "source-over";
+  const core = g.createLinearGradient(0, 256, 0, 40);
+  core.addColorStop(0, "rgba(255,255,255,0.85)");
+  core.addColorStop(1, "rgba(255,255,255,0)");
+  g.fillStyle = core; g.fillRect(29, 40, 6, 216);
+  beamCache[color] = c;
+  return c;
+}
+function drawLootBeam(x, y, style, t){
+  const pulse = 0.85 + Math.sin(t*7)*0.15;
+  drawGlow(x, y+9, style.ring*1.9, hexRgb(style.color), 0.38*pulse, 0.36);
+  ctx.globalAlpha = style.alpha * pulse + 0.18;
+  ctx.drawImage(beamSprite(style.color),
+                x - style.width*1.7, y - style.height,
+                style.width*3.4, style.height + 8);
+  ctx.globalAlpha = 1;
+  ctx.strokeStyle = style.color; ctx.lineWidth = 2.2;
+  ctx.globalAlpha = 0.75*pulse;
+  ctx.beginPath();
+  ctx.ellipse(x, y+9, style.ring, style.ring*0.36, 0, 0, Math.PI*2);
+  ctx.stroke(); ctx.globalAlpha = 1;
+  // Opstijgende vonken in de straal (deterministisch op drop-tijd).
+  ctx.fillStyle = style.color;
+  for (let i = 0; i < 3; i++){
+    const f = ((t*0.55 + i/3) % 1);
+    const sx = x + Math.sin(t*3 + i*2.4) * style.width*0.9;
+    const sy = y - f * style.height*0.8;
+    ctx.globalAlpha = (1-f) * 0.9;
+    ctx.fillRect(sx-1.6, sy-1.6, 3.2, 3.2);
+  }
+  ctx.globalAlpha = 1;
 }
 
 function fitCanvas(){
   const r = fitRect(window.innerWidth, window.innerHeight);
   canvas.style.width = r.w + "px";
   canvas.style.height = r.h + "px";
+  renderCap = Math.max(0.7, Math.min(1.5, r.w / ARENA_W));
+  applyRenderScale(renderCap);
 }
-window.addEventListener("resize", fitCanvas); fitCanvas();
+window.addEventListener("resize", fitCanvas);
+// fitCanvas() wordt pas onderaan aangeroepen, als alle caches bestaan.
 
 // Pixel-figuurtjes: rijen strings, letter = kleur uit palet.
 // Eigen ontwerpen (v2.5 uiterlijk-upgrade): grotere, gedetailleerdere
@@ -1443,7 +1907,7 @@ function spriteFrames(name, opts){
         g.fillStyle = shade(base, 1.15); g.fillRect(x, y, 1, cell);
         g.fillStyle = shade(base, 0.8);  g.fillRect(x+cell-1, y, 1, cell);
       }
-      g.fillStyle = opts.flash ? "#ffffff" : "rgba(8,10,24,0.85)";
+      g.fillStyle = opts.flash ? "#ffffff" : "rgba(26,14,8,0.88)";
       const empty = (rr,cc)=> rr<0||cc<0||rr>=h||cc>=w||rows[rr][cc]==="."||!pal[rows[rr][cc]];
       if (empty(r-1,col)) g.fillRect(x, y, cell, 2);
       if (empty(r+1,col)) g.fillRect(x, y+cell-2, cell, 2);
@@ -1559,21 +2023,32 @@ const WEAPON_SPRITES = {
   epic_slagveld: { pal:{G:"#7f1d1d",C:"#ef4444",D:"#450a0a"}, rows:["GGGGGGGGG","GCCCCCCCC","GGGGGGGGG","...DD...."] },
   epic_helle:    { pal:{G:"#7c2d12",C:"#ff5a1c",D:"#431407"}, rows:["GCCCCCCCC","GGGGGGGGG","GCCCCCCCC","...DD...."] },
 };
+const weaponSpriteCache = {};
+function weaponSprite(id){
+  if (weaponSpriteCache[id]) return weaponSpriteCache[id];
+  const spr = WEAPON_SPRITES[id];
+  const px = 4.7, w = spr.rows[0].length, h = spr.rows.length, SS = 2;
+  const c = makeCanvas(Math.ceil(w*px*SS), Math.ceil(h*px*SS));
+  const g = c.getContext("2d"); g.scale(SS, SS);
+  for (let r=0;r<h;r++) for (let col=0;col<w;col++){
+    const ch = spr.rows[r][col];
+    if (ch==="." || !spr.pal[ch]) continue;
+    g.fillStyle = spr.pal[ch];
+    g.fillRect(Math.floor(col*px), Math.floor(r*px), Math.ceil(px), Math.ceil(px));
+    g.fillStyle = shade(spr.pal[ch], 1.5);
+    g.fillRect(Math.floor(col*px), Math.floor(r*px), Math.ceil(px), 1.6);
+    g.fillStyle = shade(spr.pal[ch], 0.55);
+    g.fillRect(Math.floor(col*px), Math.floor(r*px)+px-1.6, Math.ceil(px), 1.6);
+  }
+  weaponSpriteCache[id] = { c, w:w*px, h:h*px };
+  return weaponSpriteCache[id];
+}
 function drawWeapon(id, x, y, angle){
-  const spr = WEAPON_SPRITES[id]; if (!spr) return;
-  const px = 4.7, w = spr.rows[0].length, h = spr.rows.length;
+  if (!WEAPON_SPRITES[id]) return;
+  const spr = weaponSprite(id);
   ctx.save(); ctx.translate(x, y); ctx.rotate(angle);
   if (Math.cos(angle) < 0) ctx.scale(1, -1);
-  for (let r=0;r<h;r++) for (let c=0;c<w;c++){
-    const ch = spr.rows[r][c];
-    if (ch==="." || !spr.pal[ch]) continue;
-    ctx.fillStyle = spr.pal[ch];
-    ctx.fillRect(Math.floor(c*px), Math.floor((r-h/2)*px), Math.ceil(px), Math.ceil(px));
-    ctx.fillStyle = shade(spr.pal[ch], 1.5);
-    ctx.fillRect(Math.floor(c*px), Math.floor((r-h/2)*px), Math.ceil(px), 1.6);
-    ctx.fillStyle = shade(spr.pal[ch], 0.55);
-    ctx.fillRect(Math.floor(c*px), Math.floor((r-h/2)*px)+px-1.6, Math.ceil(px), 1.6);
-  }
+  ctx.drawImage(spr.c, 0, -spr.h/2, spr.w, spr.h);
   ctx.restore();
 }
 
@@ -2048,6 +2523,8 @@ function newRun(cls){
     grenades:[], firePools:[], magnetFields:[], deaths:[], grenade:newGrenadeState(),
     spawnTimer:0.5, attackTimer:0.3, lastElite:0, flash:0, choices:[],
     weapon:perma.startWeapon, bestWeapon:perma.startWeapon, weaponDrops:0, lootDrops:0,
+    weaponItem:defaultWeaponItem(weaponById(perma.startWeapon), 1, cls),
+    bestWeaponItem:null, gear:null,
     clothing:{ hoofd:null, romp:null, voeten:null, handen:null, extra:null },
     clothingApplied:{ maxHP:0, moveSpeed:0, fireRate:0, magnet:0 },
     crit:0, reduction:0, goldBonus:0, reviveUsed:false,
@@ -2061,15 +2538,19 @@ function newRun(cls){
 }
 function startRun(){
   G = newRun(selectedClass);
+  G.bestWeaponItem = G.weaponItem;
+  refreshGearStats();
   store.set("class", selectedClass);
   state = "playing";
 }
 function highscore(cls){ return store.get("record_"+cls, null); }
 
-function toast(text, color, big){
-  G.toasts.push({ text, color:color||"#fff", t:0, life: big?3.2:2.2, big:!!big });
+function toast(text, color, big, card){
+  G.toasts.push({ text, color:color||"#fff", t:0,
+                  life: card ? 3.8 : (big?3.2:2.2), big:!!big, card:card||null });
   if (G.toasts.length > 4) G.toasts.shift();
 }
+function pushParticle(pt){ if (G.particles.length < 420) G.particles.push(pt); }
 function burst(x, y, color, n, speed){
   if (G.particles.length > 420) return;
   for (let i=0;i<n;i++){
@@ -2141,41 +2622,57 @@ function dropLoot(x, y, luck, isElite){
     const wChance = isElite ? 0.5 : 0.35;
     kind = r < wChance ? "wapen" : (r < wChance + 0.3 ? "kleding" : "loot");
   }
+  const itemLevel = Math.max(1, G.level + Math.round((luck || 0)*8) +
+    (isElite ? 3 : 0) + Math.floor(Math.random()*3));
   if (kind === "wapen"){
-    const roll = rollWeapon(Math.random, luck, G.lootDrops===1 ? 2 : 0);
-    G.drops.push(Object.assign({ type:"wapen", x, y, weapon:roll.weapon, rarity:roll.rarity, t:0 }, scatterVel(120)));
+    const roll = rollWeapon(Math.random, luck, G.lootDrops===1 ? 2 : 0,
+      { itemLevel, cls:G.cls });
+    G.drops.push(Object.assign({ type:"wapen", x, y, weapon:roll.weapon,
+      item:roll.item, rarity:roll.rarity, t:0 }, scatterVel(120)));
   } else if (kind === "kleding"){
-    const item = rollClothing(Math.random, luck, G.lootDrops===2 ? 1 : 0);
+    const item = rollClothing(Math.random, luck, G.lootDrops===2 ? 1 : 0,
+      { itemLevel, cls:G.cls });
     G.drops.push(Object.assign({ type:"kleding", x, y, clothing:item, rarity:item.rarity, t:0 }, scatterVel(120)));
   } else {
     const item = rollItem(Math.random, luck);
     G.drops.push(Object.assign({ type:"loot", x, y, item, rarity:item.rarity, t:0 }, scatterVel(120)));
   }
 }
-function equipWeapon(weapon, rarity){
+function equipWeapon(weapon, rarity, item){
+  item = ensureWeaponItem(weapon, item);
   const cur = weaponById(G.weapon);
+  const curItem = ensureWeaponItem(cur, G.weaponItem);
   if (weapon.epic && !SAVE.epicWeapons.includes(weapon.id)){
     SAVE.epicWeapons.push(weapon.id); persistSave();
     toast("★ EPIC WAPEN VERZAMELD: " + weapon.name + " (" +
           SAVE.epicWeapons.length + "/10)", "#e879f9", true);
   }
-  if (weapon.epic || weaponScore(weapon) > weaponScore(cur) || weapon.id === cur.id){
+  const better = weaponScore(weapon, item) > weaponScore(cur, curItem);
+  if (better || (weapon.epic && weaponScore(weapon, item) > weaponScore(cur, curItem)*0.85)){
     G.weapon = weapon.id;
-    if (weaponScore(weapon) > weaponScore(weaponById(G.bestWeapon))) G.bestWeapon = weapon.id;
+    G.weaponItem = item;
+    if (!G.bestWeaponItem ||
+        weaponScore(weapon, item) > weaponScore(weaponById(G.bestWeapon), G.bestWeaponItem)){
+      G.bestWeapon = weapon.id; G.bestWeaponItem = item;
+    }
     G.spin = 0;
-    toast("🔫 " + weapon.name + " (" + rarity.name + ") — " + weapon.desc,
-          rarity.color, weapon.tier >= 4);
+    refreshGearStats();
+    toast("🔫 " + item.name + " (" + rarity.name + ") — " + weapon.desc,
+          rarity.color, weapon.tier >= 4,
+          weaponCardData(weapon, rarity, cur, item, curItem));
     SFX.weaponPickup(); SFX.loot(weapon.tier);
     burst(G.player.x, G.player.y, rarity.color, 26, 240);
     if (weapon.tier >= 4) G.flash = 0.3;
   } else {
-    const gold = 15 + weapon.tier*20;
+    const gold = itemSellValue("wapen", weapon.tier, item);
     addGold(gold);
-    toast(weapon.name + " ontmanteld: +" + gold + " goud (je " + cur.name + " is beter)", "#ffd94a");
+    toast(item.name + " ontmanteld: +" + gold + " goud (je " +
+          curItem.name + " is beter)",
+          "#ffd94a", false, weaponCardData(weapon, rarity, cur, item, curItem));
     SFX.pickup();
   }
 }
-function refreshClothingStats(){
+function refreshGearStats(){
   const s = G.stats, old = G.clothingApplied, total = outfitBonus(G.clothing);
   s.maxHP += total.maxHP - old.maxHP;
   s.hp = Math.min(s.maxHP, s.hp + Math.max(0, total.maxHP - old.maxHP));
@@ -2184,25 +2681,31 @@ function refreshClothingStats(){
   s.magnet += total.magnet - old.magnet;
   G.clothingApplied = { maxHP:total.maxHP, moveSpeed:total.moveSpeed,
                         fireRate:total.fireRate, magnet:total.magnet };
-  G.crit = total.crit; G.reduction = total.reduction; G.goldBonus = total.gold;
+  G.gear = affixTotals(G.weaponItem, G.clothing);
+  G.armor = total.armor || 0;
+  G.crit = Math.min(0.65, total.crit + G.gear.critChance);
+  G.reduction = total.reduction; G.goldBonus = total.gold;
   applyCaps(s);
 }
+function refreshClothingStats(){ refreshGearStats(); }
 function equipClothing(item){
+  ensureClothingItem(item);
   const cur = G.clothing[item.slot];
-  if (!cur || item.tier >= cur.tier){
+  if (!cur || clothingScore(item) >= clothingScore(cur)){
     G.clothing[item.slot] = item;
     refreshClothingStats();
     toast(CLOTHING[item.slot].icon + " " + clothingSummary(item),
-          item.rarity.color, item.tier >= 4);
+          item.rarity.color, item.tier >= 4, clothingCardData(item, cur));
     if (outfitBonus(G.clothing).setBonus)
-      toast("🩸 Asgrauw-set actief (3+ runisch): +5% kritiek, -5% schade, +30 magneet", "#c084fc", true);
+      toast("🩸 Asgrauw-set actief (3+ zeldzaam): +5% kritiek, -5% schade, +30 magneet", "#c084fc", true);
     SFX.loot(item.tier);
     burst(G.player.x, G.player.y, item.rarity.color, 22, 220);
     if (item.tier >= 4) G.flash = 0.3;
   } else {
-    const gold = 10 + item.tier*15;
+    const gold = itemSellValue("kleding", item.tier, item);
     addGold(gold);
-    toast(item.name + " verkocht: +" + gold + " goud (je " + cur.name + " is beter)", "#ffd94a");
+    toast(item.name + " verkocht: +" + gold + " goud (je " + cur.name + " is beter)",
+          "#ffd94a", false, clothingCardData(item, cur));
     SFX.pickup();
   }
 }
@@ -2280,9 +2783,21 @@ function damageEnemy(e, dmg, opts){
   opts = opts || {};
   if (opts.effect && opts.effect.kind === "holy" && (e.kind === "elite" || e.boss))
     dmg *= 1 + opts.effect.eliteBonus;
+  // Voorwaardelijke affixen (v5.3) werken echt: nabij / gezond /
+  // kwetsbaar. opts.conditional is de gear-snapshot van het schot.
+  const cond = opts.conditional;
+  if (cond && !opts.noCrit){
+    const dist = Math.hypot(e.x - G.player.x, e.y - G.player.y);
+    if (cond.closeDamage && dist <= 235) dmg *= 1 + cond.closeDamage;
+    if (cond.healthyDamage && e.hp > e.maxHP*0.8) dmg *= 1 + cond.healthyDamage;
+    if (cond.vulnerable && e.vulnerableT > 0) dmg *= 1 + cond.vulnerable;
+    if (cond.vulnerable) e.vulnerableT = 2; // treffer maakt kwetsbaar
+    if (cond.lifeOnHit)
+      G.stats.hp = Math.min(G.stats.maxHP, G.stats.hp + cond.lifeOnHit);
+  }
   const critChance = G.crit + (opts.effect && opts.effect.kind === "crit" ? opts.effect.bonus : 0);
   if (!opts.noCrit && critChance > 0 && Math.random() < critChance){
-    dmg *= 2;
+    dmg *= 2 + (G.gear ? G.gear.critDamage : 0);
     burst(e.x, e.y, "#ffd94a", 8, 200);
     SFX.crit();
   }
@@ -2291,7 +2806,7 @@ function damageEnemy(e, dmg, opts){
   if (Math.random()<0.5) burst(e.x, e.y, "#ffe08a", 2, 170);
   if (e.hp <= 0 && !e.dead){ e.dead = true; killEnemy(e); }
 }
-function explode(x, y, radius, dmg, color, effect){
+function explode(x, y, radius, dmg, color, effect, conditional){
   G.rings.push({ x, y, r:8, maxR:radius, t:0, color:color||"#ff7b1c" });
   burst(x, y, color||"#ff7b1c", 30, 320);
   burst(x, y, "#ffd94a", 16, 220);
@@ -2300,7 +2815,8 @@ function explode(x, y, radius, dmg, color, effect){
   for (const e of G.enemies){
     if (e.dead) continue;
     const d = Math.hypot(e.x-x, e.y-y);
-    if (d < radius + e.r) damageEnemy(e, dmg * (d < radius*0.5 ? 1 : 0.6), { effect });
+    if (d < radius + e.r) damageEnemy(e, dmg * (d < radius*0.5 ? 1 : 0.6),
+      { effect, conditional });
   }
 }
 
@@ -2396,7 +2912,7 @@ function nearestEnemy(x, y, maxDist, exclude){
 function attack(){
   const s = G.stats, p = G.player;
   const weapon = weaponById(G.weapon);
-  const eff = effectiveWeapon(G.cls, weapon, s);
+  const eff = effectiveWeapon(G.cls, weapon, s, G.weaponItem, G.gear);
   const target = nearestEnemy(p.x, p.y, 780);
   if (!target){ G.spin = Math.max(0, G.spin - 0.05); return false; }
   const baseAngle = Math.atan2(target.y-p.y, target.x-p.x);
@@ -2417,7 +2933,8 @@ function attack(){
         if (e.dead) continue;
         const t = Math.max(0, Math.min(1, ((e.x-p.x)*Math.cos(a)+(e.y-p.y)*Math.sin(a))/1500));
         const px = p.x + Math.cos(a)*1500*t, py = p.y + Math.sin(a)*1500*t;
-        if (Math.hypot(e.x-px, e.y-py) < e.r + 10) damageEnemy(e, eff.damage, { effect:weapon.effect });
+        if (Math.hypot(e.x-px, e.y-py) < e.r + 10)
+          damageEnemy(e, eff.damage, { effect:weapon.effect, conditional:G.gear });
       }
     }
     return true;
@@ -2433,6 +2950,7 @@ function attack(){
       vx:Math.cos(a)*weapon.bulletSpeed, vy:Math.sin(a)*weapon.bulletSpeed,
       dmg:eff.damage, pierce:eff.pierce, aoe:weapon.aoe, life:weapon.life,
       color:weapon.color, weaponId:weapon.id, chain:eff.chain, effect:weapon.effect,
+      conditional:G.gear,
       hitCount:0, hitSet:new Set(), t:0 });
   }
   return true;
@@ -2502,9 +3020,10 @@ function completeDungeon(x, y){
   const reward = dungeonReward(d.def);
   addGold(reward.gold);
   dropLoot(x, y, reward.luck, true);
-  // Epic loot-explosie (v5.1): extra kleding (runisch+), goud, drankjes
+  // Epic loot-explosie (v5.1): extra kleding (zeldzaam+), goud, drankjes
   // en het unieke epic wapen van deze dungeon.
-  const epicClothing = rollClothing(Math.random, 0.75, 3);
+  const epicClothing = rollClothing(Math.random, 0.75, 3,
+    { itemLevel:G.level + 10, cls:G.cls });
   G.drops.push(Object.assign({ type:"kleding", x, y, clothing:epicClothing,
     rarity:epicClothing.rarity, t:0 }, scatterVel(200)));
   for (let gi=0; gi<3; gi++)
@@ -2515,6 +3034,8 @@ function completeDungeon(x, y){
   const epic = epicWeaponForDungeon(d.def.id);
   if (epic && !SAVE.epicWeapons.includes(epic.id)){
     G.drops.push(Object.assign({ type:"wapen", x, y, weapon:epic,
+      item:rollWeaponItem(epic, Math.random,
+        { itemLevel:G.level + 12, cls:G.cls }),
       rarity:RARITIES[epic.tier], t:0, epic:true }, scatterVel(90)));
     toast("★ EPIC WAPEN GEVALLEN: " + epic.name + "!", "#e879f9", true);
     G.flash = 0.5; SFX.loot(5);
@@ -2770,7 +3291,7 @@ function update(dt){
     if (dx) p.flip = dx<0;
     p.anim += dt * (0.6 + speedFactor*0.7);
     if (Math.random() < dt*14)
-      G.particles.push({ x:p.x+(Math.random()-0.5)*18, y:p.y+20,
+      pushParticle({ x:p.x+(Math.random()-0.5)*18, y:p.y+20,
         vx:(Math.random()-0.5)*30, vy:-14-Math.random()*20, t:0,
         life:0.45, color:"rgba(180,190,220,0.5)", size:3+Math.random()*3 });
   }
@@ -2797,7 +3318,7 @@ function update(dt){
 
   // Aanvallen (minigun: spin-up bouwt vuursnelheid op zolang er doel is)
   const weapon = weaponById(G.weapon);
-  const eff = effectiveWeapon(G.cls, weapon, s);
+  const eff = effectiveWeapon(G.cls, weapon, s, G.weaponItem, G.gear);
   if (weapon.spinup && nearestEnemy(p.x, p.y, 780))
     G.spin = Math.min(1, G.spin + dt/1.2);
   else if (!weapon.spinup) G.spin = 0;
@@ -2843,7 +3364,7 @@ function update(dt){
   for (const fp of G.firePools){
     fp.t += dt;
     if (Math.random() < dt*22)
-      G.particles.push({ x:fp.x+(Math.random()-0.5)*fp.r*1.5,
+      pushParticle({ x:fp.x+(Math.random()-0.5)*fp.r*1.5,
         y:fp.y+(Math.random()-0.5)*fp.r*0.8, vx:0, vy:-46-Math.random()*40,
         t:0, life:0.5, color:Math.random()<0.5?"#ff7b1c":"#ffd94a", size:4+Math.random()*4 });
     for (const e of G.enemies)
@@ -2853,20 +3374,40 @@ function update(dt){
   G.firePools = G.firePools.filter(fp=>fp.t<fp.life);
   G.enemies = G.enemies.filter(e=>!e.dead);
 
+  // Ruimtelijk raster: projectiel- en duw-checks alleen tegen
+  // vijanden in de buurt i.p.v. de hele horde (v5.2).
+  const enemyGrid = new Map();
+  for (const e of G.enemies){
+    if (e.dead) continue;
+    const key = Math.floor(e.x/90) + "," + Math.floor(e.y/90);
+    let cell = enemyGrid.get(key);
+    if (!cell){ cell = []; enemyGrid.set(key, cell); }
+    cell.push(e);
+  }
+  const enemiesNear = (x, y, rad)=>{
+    const out = [], c = 90;
+    const x0 = Math.floor((x-rad)/c), x1 = Math.floor((x+rad)/c);
+    const y0 = Math.floor((y-rad)/c), y1 = Math.floor((y+rad)/c);
+    for (let gy = y0; gy <= y1; gy++) for (let gx = x0; gx <= x1; gx++){
+      const cell = enemyGrid.get(gx + "," + gy);
+      if (cell) for (const e of cell) out.push(e);
+    }
+    return out;
+  };
   // Projectielen (kogels met tracers, raketten/plasma met explosie)
   for (const pr of G.projectiles){
     pr.t += dt; pr.px = pr.x; pr.py = pr.y;
     pr.x += pr.vx*dt; pr.y += pr.vy*dt;
-    for (const e of G.enemies){
+    for (const e of enemiesNear(pr.x, pr.y, 70)){
       if (e.dead || pr.hitSet.has(e)) continue;
       if (Math.hypot(e.x-pr.x, e.y-pr.y) < e.r + 6){
         pr.hitSet.add(e);
         if (pr.aoe){
-          explode(pr.x, pr.y, pr.aoe, pr.dmg, pr.color, pr.effect);
+          explode(pr.x, pr.y, pr.aoe, pr.dmg, pr.color, pr.effect, pr.conditional);
           pr.hitCount++;
           if (pr.weaponId === "raketwerper" || pr.hitCount >= pr.pierce) pr.dead = true;
         } else {
-          damageEnemy(e, pr.dmg, { effect:pr.effect });
+          damageEnemy(e, pr.dmg, { effect:pr.effect, conditional:pr.conditional });
           if (pr.effect && pr.effect.kind === "chain"){
             let from = e;
             for (let ci=0; ci<pr.effect.targets; ci++){
@@ -2874,7 +3415,7 @@ function update(dt){
               if (!other) break;
               pr.hitSet.add(other);
               G.bolts.push({ x1:from.x, y1:from.y, x2:other.x, y2:other.y, t:0 });
-              damageEnemy(other, pr.dmg * pr.effect.frac);
+              damageEnemy(other, pr.dmg * pr.effect.frac, { conditional:pr.conditional });
               from = other;
             }
           }
@@ -2882,7 +3423,7 @@ function update(dt){
             const other = nearestEnemy(e.x, e.y, 158, pr.hitSet);
             if (other){
               G.bolts.push({ x1:e.x, y1:e.y, x2:other.x, y2:other.y, t:0 });
-              damageEnemy(other, pr.dmg * 0.3);
+              damageEnemy(other, pr.dmg * 0.3, { conditional:pr.conditional });
             }
           }
           pr.hitCount++;
@@ -2892,7 +3433,8 @@ function update(dt){
       }
     }
     if (!pr.dead && pr.t >= pr.life){
-      if (pr.aoe && pr.weaponId === "raketwerper") explode(pr.x, pr.y, pr.aoe, pr.dmg, pr.color, pr.effect);
+      if (pr.aoe && pr.weaponId === "raketwerper")
+        explode(pr.x, pr.y, pr.aoe, pr.dmg, pr.color, pr.effect, pr.conditional);
       pr.dead = true;
     }
     if (Math.hypot(pr.x-p.x, pr.y-p.y) > 1250) pr.dead = true;
@@ -2911,6 +3453,7 @@ function update(dt){
       if (Math.random() < dt*8) burst(e.x, e.y-8, "#84cc16", 1, 50); }
     if (e.dead) continue;
     e.slowT = Math.max(0, (e.slowT||0) - dt);
+    e.vulnerableT = Math.max(0, (e.vulnerableT||0) - dt);
     e.stun = Math.max(0, (e.stun||0) - dt);
     e.frozen = Math.max(0, (e.frozen||0) - dt);
     // Knockback van granaten werkt altijd, ook tijdens verdoving.
@@ -2939,13 +3482,14 @@ function update(dt){
     }
     if (!safeInVillage && d < e.r + p.r && e.stun <= 0) dpsSum += ENEMIES[e.kind].dps * (e.dpsMult || 1);
   }
-  const list = G.enemies.filter(e=>!e.dead);
-  if (list.length <= 160){
-    for (let i=0;i<list.length;i++) for (let j=i+1;j<list.length;j++){
-      const a=list[i], b=list[j];
+  // Onderlinge duw via hetzelfde raster (alleen buren, geen O(n^2)).
+  for (const a of G.enemies){
+    if (a.dead) continue;
+    for (const b of enemiesNear(a.x, a.y, 90)){
+      if (b === a || b.dead) continue;
       const dx=b.x-a.x, dy=b.y-a.y, d=Math.hypot(dx,dy), min=a.r+b.r;
       if (d>0.01 && d<min){
-        const push=(min-d)/2*0.5;
+        const push=(min-d)/2*0.25;
         a.x-=dx/d*push; a.y-=dy/d*push; b.x+=dx/d*push; b.y+=dy/d*push;
       }
     }
@@ -3028,14 +3572,15 @@ function pickup(d){
     toast("🧪 Levensdrankje: +" + Math.round(heal) + " HP", "#f87171");
     burst(G.player.x, G.player.y, "#f87171", 20, 180); SFX.pickup();
   } else if (d.type === "wapen"){
-    equipWeapon(d.weapon, d.rarity);
+    equipWeapon(d.weapon, d.rarity, d.item);
   } else if (d.type === "kleding"){
     equipClothing(d.clothing);
   } else if (d.type === "loot"){
     const item = d.item;
     applyItem(item, G.stats);
     if (!G.bestLoot || item.rarity.weight < G.bestLoot.rarity.weight) G.bestLoot = item;
-    toast(itemSummary(item), item.rarity.color, item.rarity.id==="paars"||item.rarity.id==="oranje");
+    toast(itemSummary(item), item.rarity.color,
+          item.rarity.id==="paars"||item.rarity.id==="oranje", lootCardData(item));
     SFX.loot(RARITIES.indexOf(item.rarity));
     burst(G.player.x, G.player.y, item.rarity.color, 24, 220);
     if (item.rarity.id==="paars"||item.rarity.id==="oranje") G.flash = 0.3;
@@ -3043,7 +3588,8 @@ function pickup(d){
 }
 function openLevelUp(){
   if (G.pendingLevels <= 0) return;
-  G.choices = rollChoices(Math.random, G.weapon, G.clothing, G.grenade);
+  G.choices = rollChoices(Math.random, G.weapon, G.clothing, G.grenade,
+    { itemLevel:G.level + 4, cls:G.cls });
   selectedChoice = 0;
   navRepeat = { dir:0, nextAt:0 };
   state = "levelup";
@@ -3063,7 +3609,8 @@ function chooseUpgrade(i){
     SFX.weaponPickup();
     burst(G.player.x, G.player.y, "#ffb020", 26, 240);
   }
-  else if (choice.id === "wapen") equipWeapon(choice.weapon, RARITIES[choice.weapon.tier]);
+  else if (choice.id === "wapen")
+    equipWeapon(choice.weapon, RARITIES[choice.weapon.tier], choice.item);
   else if (choice.id === "kleding") equipClothing(choice.clothing);
   else applyUpgrade(choice, G.stats);
   G.pendingLevels--;
@@ -3096,9 +3643,6 @@ function text(str, x, y, size, color, align){
 }
 function panel(x, y, w, h, border){
   const r = 10;
-  const grad = ctx.createLinearGradient(x, y, x, y+h);
-  grad.addColorStop(0, "rgba(38,26,22,0.94)");
-  grad.addColorStop(1, "rgba(12,8,10,0.96)");
   ctx.beginPath();
   ctx.moveTo(x+r, y);
   ctx.lineTo(x+w-r, y); ctx.quadraticCurveTo(x+w, y, x+w, y+r);
@@ -3106,7 +3650,9 @@ function panel(x, y, w, h, border){
   ctx.lineTo(x+r, y+h); ctx.quadraticCurveTo(x, y+h, x, y+h-r);
   ctx.lineTo(x, y+r); ctx.quadraticCurveTo(x, y, x+r, y);
   ctx.closePath();
-  ctx.fillStyle = grad; ctx.fill();
+  ctx.fillStyle = "rgba(32,20,14,0.96)"; ctx.fill();
+  ctx.fillStyle = "rgba(255,190,110,0.08)"; ctx.fillRect(x+2, y+2, w-4, Math.min(16, h/3));
+  ctx.fillStyle = "rgba(0,0,0,0.25)"; ctx.fillRect(x+2, y+h-Math.min(14, h/3), w-4, Math.min(14, h/3));
   ctx.strokeStyle = border || "#b45309"; ctx.lineWidth = 2.5; ctx.stroke();
   ctx.strokeStyle = "rgba(217,164,65,0.35)"; ctx.lineWidth = 1;
   ctx.strokeRect(x+4.5, y+4.5, w-9, h-9);
@@ -3121,15 +3667,112 @@ function bar(x, y, w, h, frac, color, bg){
   ctx.fillStyle = bg || "#141830"; ctx.fillRect(x,y,w,h);
   const fw = w*Math.max(0,Math.min(1,frac));
   if (fw > 0){
-    const grad = ctx.createLinearGradient(x, y, x, y+h);
-    grad.addColorStop(0, shade(color.length===4 ? "#"+color[1]+color[1]+color[2]+color[2]+color[3]+color[3] : color, 1.5));
-    grad.addColorStop(0.5, color);
-    grad.addColorStop(1, shade(color.length===4 ? "#"+color[1]+color[1]+color[2]+color[2]+color[3]+color[3] : color, 0.6));
-    ctx.fillStyle = grad; ctx.fillRect(x,y,fw,h);
+    ctx.fillStyle = color; ctx.fillRect(x,y,fw,h);
     ctx.fillStyle = "rgba(255,255,255,0.35)"; ctx.fillRect(x,y,fw,Math.max(2,h/4));
   }
   ctx.strokeStyle = "rgba(0,0,0,0.8)"; ctx.lineWidth = 1.5;
   ctx.strokeRect(x+0.5,y+0.5,w-1,h-1);
+}
+
+// Rijke item-kaart (v5.3): versierde dubbele rand in
+// zeldzaamheidskleur met hoekflourishes, icoonvak, DPS met
+// vergelijking, stats met iconen, affixen en verkoopwaarde.
+// Eigen ontwerp, alleen canvas-vormen; één kaart tegelijk in beeld
+// (pickup-toast of level-up), dus geen prestatiekosten van betekenis.
+function wrapCardText(str, maxChars){
+  const words = String(str).split(" "), lines = [];
+  let line = "";
+  for (const word of words){
+    if ((line + " " + word).trim().length > maxChars && line){
+      lines.push(line); line = word;
+    } else line = (line + " " + word).trim();
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+function cardDivider(x, y, w, color){
+  ctx.strokeStyle = color; ctx.globalAlpha = 0.65; ctx.lineWidth = 1.4;
+  ctx.beginPath(); ctx.moveTo(x+14, y); ctx.lineTo(x+w/2-12, y);
+  ctx.moveTo(x+w/2+12, y); ctx.lineTo(x+w-14, y); ctx.stroke();
+  ctx.globalAlpha = 1; ctx.fillStyle = color;
+  ctx.save(); ctx.translate(x+w/2, y); ctx.rotate(Math.PI/4);
+  ctx.fillRect(-4,-4,8,8); ctx.restore();
+}
+function drawItemCard(x, y, w, card, alpha, compact){
+  const chars = Math.max(24, Math.floor((w-40)/7.4));
+  const affixLines = [];
+  for (const a of card.affixes) affixLines.push(...wrapCardText(a, chars));
+  const stats = compact ? card.stats.slice(0, 9) : card.stats;
+  const affixShown = compact ? affixLines.slice(0, 1) : affixLines.slice(0, 5);
+  const headH = compact ? 56 : 76;
+  const dpsH = card.power ? (compact ? 28 : 42) : 10;
+  const rowH = compact ? 16.5 : 21;
+  const affH = affixShown.length ? 10 + affixShown.length*(compact?16:20) : 4;
+  const h = headH + dpsH + stats.length*rowH + affH + (compact ? 32 : 36);
+  ctx.save();
+  if (alpha !== undefined) ctx.globalAlpha = alpha;
+  panel(x, y, w, h, card.color);
+  // Binnenrand + hoekflourishes in zeldzaamheidskleur.
+  ctx.strokeStyle = card.color; ctx.lineWidth = 1.6; ctx.globalAlpha *= 0.85;
+  ctx.strokeRect(x+7.5, y+7.5, w-15, h-15);
+  ctx.lineWidth = 2.6;
+  for (const [cx, cy, dx, dy] of [[x+7,y+7,1,1],[x+w-7,y+7,-1,1],
+                                  [x+7,y+h-7,1,-1],[x+w-7,y+h-7,-1,-1]]){
+    ctx.beginPath();
+    ctx.moveTo(cx + dx*20, cy); ctx.lineTo(cx, cy); ctx.lineTo(cx, cy + dy*20);
+    ctx.stroke();
+    ctx.fillStyle = card.color;
+    ctx.save(); ctx.translate(cx + dx*5, cy + dy*5); ctx.rotate(Math.PI/4);
+    ctx.fillRect(-3.5,-3.5,7,7); ctx.restore();
+  }
+  ctx.globalAlpha = alpha !== undefined ? alpha : 1;
+  // Icoonvak met gloed in zeldzaamheidskleur.
+  const ix = x+14, iy = y+12, isz = compact ? 44 : 56;
+  drawGlow(ix+isz/2, iy+isz/2, isz*0.85, hexRgb(card.color), 0.4);
+  ctx.fillStyle = "rgba(16,10,8,0.92)"; ctx.fillRect(ix, iy, isz, isz);
+  ctx.fillStyle = "rgba(255,210,150,0.10)"; ctx.fillRect(ix, iy, isz, isz/2);
+  ctx.strokeStyle = card.color; ctx.lineWidth = 2.2;
+  ctx.strokeRect(ix+1, iy+1, isz-2, isz-2);
+  if (card.kind === "wapen"){
+    ctx.save(); ctx.translate(ix+isz/2, iy+isz/2); ctx.rotate(-0.45);
+    ctx.scale(1.3, 1.3); drawWeapon(card.weaponId, -21, 0, 0); ctx.restore();
+  } else {
+    text(card.icon || "✨", ix+isz/2, iy+isz/2+11, compact?26:32, "#fff");
+  }
+  // Titel + ondertitel + tier-sterren.
+  const tx = ix + isz + 14;
+  const titleSize = card.title.length > 21 ? 16 : (compact ? 18 : 21);
+  text(card.title, tx, y + (compact?32:38), titleSize, card.color, "left");
+  text(card.subtitle, tx, y + (compact?50:60), 13.5, "#d6c9b8", "left");
+  text("★".repeat(card.tier+1), x+w-16, y+26, 13, card.color, "right");
+  let cy = y + headH;
+  if (card.power){
+    text(card.powerIcon + " " + card.power + " " + card.powerLabel,
+         x+18, cy+24, compact?20:24, "#fff7e6", "left");
+    if (card.powerDeltaPct !== null && card.powerDeltaPct !== 0)
+      text("(" + (card.powerDeltaPct > 0 ? "+" : "") + card.powerDeltaPct + "%)",
+           x+w-18, cy+24, 16, card.powerDeltaPct > 0 ? "#4ade80" : "#f87171", "right");
+    cy += dpsH;
+  } else cy += dpsH;
+  cardDivider(x, cy-4, w, card.color);
+  for (const [icon, label] of stats){
+    text(icon, x+26, cy+15, 14, card.color);
+    text(label, x+44, cy+15, compact?13.5:15, "#f3ead9", "left");
+    cy += rowH;
+  }
+  if (affixShown.length){
+    cy += 6; cardDivider(x, cy-2, w, card.color); cy += 10;
+    for (const line of affixShown){
+      text(line, x+18, cy+12, compact?13:14.5, "#8fd8f2", "left");
+      cy += compact ? 16 : 20;
+    }
+  }
+  // Voet: verkoopwaarde + zeldzaamheid.
+  cardDivider(x, y+h-30, w, card.color);
+  text("Verkoopwaarde 🪙 " + card.sell, x+18, y+h-10, 14.5, "#ffd94a", "left");
+  text(RARITIES[card.tier].name, x+w-18, y+h-10, 13.5, card.color, "right");
+  ctx.restore();
+  return h;
 }
 function fmtTime(t){
   const m = Math.floor(t/60), s = Math.floor(t%60);
@@ -3152,6 +3795,10 @@ function buildArena(){
     const f = 0.94 + v*0.12;
     g.fillStyle = "rgb("+Math.round(base[0]*f)+","+Math.round(base[1]*f)+","+Math.round(base[2]*f)+")";
     g.fillRect(x, y, tile, tile);
+    g.fillStyle = "rgba(255,225,170,0.10)"; g.fillRect(x, y, tile, 3);
+    g.fillStyle = "rgba(0,0,0,0.30)"; g.fillRect(x, y+tile-4, tile, 4);
+    g.fillStyle = "rgba(255,225,170,0.05)"; g.fillRect(x, y, 3, tile);
+    g.fillStyle = "rgba(0,0,0,0.18)"; g.fillRect(x+tile-3, y, 3, tile);
     // Zandpad: horizontale route + verticale afslag in het midden.
     const onPath = (y>=ARENA_H/2-48 && y<ARENA_H/2+48) ||
                    (x>=ARENA_W/2-48 && x<ARENA_W/2+48);
@@ -3230,9 +3877,9 @@ function buildArena(){
   const vg = v.getContext("2d");
   vg.scale(RENDER_SCALE, RENDER_SCALE);
   const rad = vg.createRadialGradient(ARENA_W/2,ARENA_H/2,350,ARENA_W/2,ARENA_H/2,860);
-  rad.addColorStop(0,"rgba(185,28,28,0.08)");
-  rad.addColorStop(0.65,"rgba(0,0,0,0)");
-  rad.addColorStop(1,"rgba(0,0,0,0.55)");
+  rad.addColorStop(0,"rgba(255,150,60,0.07)");
+  rad.addColorStop(0.62,"rgba(0,0,0,0)");
+  rad.addColorStop(1,"rgba(22,9,4,0.58)");
   vg.fillStyle = rad; vg.fillRect(0,0,ARENA_W,ARENA_H);
   vignetteCanvas = v;
 }
@@ -3280,49 +3927,97 @@ function onPath(x, y){
   return false;
 }
 const decorCache = new Map();
+let visibleDecorKey = "", visibleDecorList = [];
 function visibleDecor(){
-  const cam = G.cam, items = [];
+  const cam = G.cam;
   const cx0 = Math.max(0, Math.floor(cam.x/CHUNK_SIZE)-1);
   const cy0 = Math.max(0, Math.floor(cam.y/CHUNK_SIZE)-1);
   const cx1 = Math.min(WORLD_W/CHUNK_SIZE-1, Math.floor((cam.x+ARENA_W)/CHUNK_SIZE)+1);
   const cy1 = Math.min(WORLD_H/CHUNK_SIZE-1, Math.floor((cam.y+ARENA_H)/CHUNK_SIZE)+1);
+  const rangeKey = cx0+","+cy0+","+cx1+","+cy1;
+  if (rangeKey === visibleDecorKey) return visibleDecorList;
+  const items = [];
   for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++){
     const key = cx + "," + cy;
     if (!decorCache.has(key)){
       if (decorCache.size > 500) decorCache.clear();
       decorCache.set(key, chunkDecor(cx, cy));
     }
-    for (const it of decorCache.get(key)) items.push(it);
+    for (const it of decorCache.get(key))
+      if (!inVillage(it.x, it.y)) items.push(it);
   }
+  visibleDecorKey = rangeKey; visibleDecorList = items;
   return items;
+}
+let flameSpriteCache = null;
+function flameSprite(){
+  if (flameSpriteCache) return flameSpriteCache;
+  const c = makeCanvas(48, 80), g = c.getContext("2d");
+  const layer = (w, h, col, base)=>{
+    g.fillStyle = col;
+    g.beginPath();
+    g.moveTo(24, base-h);
+    g.quadraticCurveTo(24+w, base-h*0.35, 24, base);
+    g.quadraticCurveTo(24-w, base-h*0.35, 24, base-h);
+    g.fill();
+  };
+  layer(17, 72, "rgba(255,110,20,0.92)", 76);
+  layer(11, 54, "#ffb020", 74);
+  layer(5.5, 34, "#fff3c4", 72);
+  flameSpriteCache = c;
+  return c;
 }
 function drawTorch(x, y, s){
   const now = performance.now();
   const fl = 1 + Math.sin(now/90 + x*0.7)*0.18;
-  const glowR = torchGlowRadius(now, x*0.013 + y*0.007, 78*s);
+  const sway = Math.sin(now/130 + y*0.05)*2.2*s;
+  const glowR = torchGlowRadius(now, x*0.013 + y*0.007, 86*s);
   // Lichtkring op de grond (ellips = bovenaanzicht) + halo in de lucht.
-  const ground = ctx.createRadialGradient(x,y+6*s,2,x,y+6*s,glowR);
-  ground.addColorStop(0,"rgba(255,170,60,0.34)");
-  ground.addColorStop(1,"rgba(255,120,20,0)");
-  ctx.fillStyle = ground;
-  ctx.beginPath(); ctx.ellipse(x, y+6*s, glowR, glowR*0.42, 0, 0, Math.PI*2); ctx.fill();
-  const glow = ctx.createRadialGradient(x,y-34*s,2,x,y-34*s,glowR*fl);
-  glow.addColorStop(0,"rgba(255,170,60,0.45)");
-  glow.addColorStop(1,"rgba(255,120,20,0)");
-  ctx.fillStyle = glow;
-  ctx.beginPath(); ctx.arc(x,y-34*s,glowR*fl,0,Math.PI*2); ctx.fill();
-  drawCastShadow(x, y+6*s, 12*s, 44*s);
-  ctx.fillStyle = "#292524"; ctx.fillRect(x-3*s, y-30*s, 6*s, 34*s);
-  ctx.fillStyle = "rgba(255,190,90,0.55)"; ctx.fillRect(x-3*s, y-30*s, 2*s, 34*s);
-  ctx.fillStyle = "rgba(0,0,0,0.45)"; ctx.fillRect(x+1*s, y-30*s, 2*s, 34*s);
-  ctx.fillStyle = "#ffb020";
-  ctx.beginPath(); ctx.ellipse(x, y-38*s, 6*s*fl, 11*s*fl, 0, 0, Math.PI*2); ctx.fill();
-  ctx.fillStyle = "#fff3c4";
-  ctx.beginPath(); ctx.ellipse(x, y-36*s, 3*s, 5.5*s*fl, 0, 0, Math.PI*2); ctx.fill();
+  drawGlow(x, y+6*s, glowR, [255,150,50], 0.36, 0.42);
+  drawGlow(x+sway, y-38*s, glowR*fl, [255,170,60], 0.48);
+  drawCastShadow(x, y+6*s, 12*s, 48*s);
+  // Houten paal met licht-/schaduwkant en ijzeren kelk.
+  ctx.fillStyle = "#3a2a1a"; ctx.fillRect(x-3.5*s, y-28*s, 7*s, 34*s);
+  ctx.fillStyle = "rgba(255,190,90,0.5)"; ctx.fillRect(x-3.5*s, y-28*s, 2*s, 34*s);
+  ctx.fillStyle = "rgba(0,0,0,0.45)"; ctx.fillRect(x+1.5*s, y-28*s, 2*s, 34*s);
+  ctx.fillStyle = "#1f2937"; ctx.fillRect(x-7*s, y-34*s, 14*s, 10*s);
+  ctx.fillStyle = "#4b5563"; ctx.fillRect(x-8*s, y-36*s, 16*s, 3*s);
+  // Druppel-vlam als voorgerenderde sprite (v5.3): één drawImage
+  // i.p.v. drie ellipsen per fakkel per frame — mooier én sneller.
+  const fw = 21*s*fl, fh = 34*s*fl;
+  ctx.drawImage(flameSprite(), x+sway-fw/2, y-36*s-fh+6*s, fw, fh);
+  // Stijgende vonken (deterministisch per fakkel, geen allocatie).
+  for (let i=0;i<1;i++){
+    const ph = ((now/700) + i*0.37 + (x+y)*0.001) % 1;
+    ctx.fillStyle = "rgba(255,190,80," + (0.85*(1-ph)) + ")";
+    ctx.fillRect(x+sway + Math.sin(ph*9+i*2.4)*7*s - 1.5,
+                 y-(52+ph*34)*s, 3, 3);
+  }
+}
+const decorSpriteCache = {};
+function decorSprite(kind){
+  if (decorSpriteCache[kind]) return decorSpriteCache[kind];
+  const SS = 2, c = makeCanvas(196, 232), g = c.getContext("2d");
+  const mainCtx = ctx; ctx = g;
+  drawDecorItemDirect({ kind, x:98, y:192, s:SS, v:0.5 }, true);
+  ctx = mainCtx;
+  decorSpriteCache[kind] = c;
+  return c;
 }
 function drawDecorItem(it){
   const { x, y, s } = it;
   drawCastShadow(x, y+14*s, 36*s, it.h || decorHeight(it.kind, s));
+  // Statisch decor is één drawImage; alleen lava/lantaarn animeren.
+  if (it.kind !== "lava" && it.kind !== "lantaarn"){
+    const spr = decorSprite(it.kind), k = s/2;
+    ctx.drawImage(spr, x - 98*k, y - 192*k, 196*k, 232*k);
+    return;
+  }
+  drawDecorItemDirect(it, true);
+}
+function drawDecorItemDirect(it, skipShadow){
+  const { x, y, s } = it;
+  if (!skipShadow) drawCastShadow(x, y+14*s, 36*s, it.h || decorHeight(it.kind, s));
   if (it.kind === "grafsteen"){
     poly([[x+13*s,y-22*s],[x+20*s,y-30*s],[x+20*s,y+6*s],[x+13*s,y+12*s]], "#3f3a36");
     ctx.fillStyle = "#57534e";
@@ -3452,6 +4147,7 @@ function drawDecorItem(it){
   }
 }
 const chunkGroundCache = new Map();
+let dungeonGroundCache = null; // v5.3: dungeonvloer voorgerenderd
 function chunkGround(cx, cy){
   const key = cx + "," + cy;
   if (chunkGroundCache.has(key)) return chunkGroundCache.get(key);
@@ -3495,6 +4191,38 @@ function chunkGround(cx, cy){
         if (!onPath(ccx, ccy + tile)){
           g.fillStyle = "rgba(0,0,0,0.38)";
           g.fillRect(tx*tile, ty*tile + tile - 5, tile, 5);
+        }
+        // Keien op het pad: afgeronde stenen met lichtkant.
+        for (let i=0;i<4;i++){
+          const hx = tileHash(wx+i*7, wy+i*13), hy = tileHash(wy+i*3, wx+i*11);
+          const sx2 = tx*tile + 5 + hx*(tile-14), sy2 = ty*tile + 5 + hy*(tile-14);
+          g.fillStyle = "rgba(0,0,0,0.35)";
+          g.beginPath(); g.ellipse(sx2+2, sy2+3, 6, 3.4, 0, 0, Math.PI*2); g.fill();
+          g.fillStyle = i%2 ? "#7a6a52" : "#6b5c46";
+          g.beginPath(); g.ellipse(sx2, sy2, 6, 4, 0, 0, Math.PI*2); g.fill();
+          g.fillStyle = "rgba(255,235,190,0.35)";
+          g.beginPath(); g.ellipse(sx2-2, sy2-1.6, 3, 1.6, 0, 0, Math.PI*2); g.fill();
+        }
+      } else {
+        // Tegel-facet + spikkels + grassprieten (deterministisch).
+        g.fillStyle = "rgba(255,230,180,0.055)";
+        g.fillRect(tx*tile, ty*tile, tile, 3);
+        g.fillStyle = "rgba(0,0,0,0.16)";
+        g.fillRect(tx*tile, ty*tile+tile-3, tile, 3);
+        for (let i=0;i<5;i++){
+          const hx = tileHash(wx+i*17, wy+i*5), hy = tileHash(wy+i*7, wx+i*19);
+          g.fillStyle = i%2 ? "rgba(0,0,0,0.20)" : "rgba(255,235,190,0.10)";
+          g.fillRect(tx*tile + hx*(tile-4), ty*tile + hy*(tile-4), 3, 3);
+        }
+        if (tileHash(wx, wy) < 0.4){
+          g.strokeStyle = "rgba(20,26,16,0.55)"; g.lineWidth = 2;
+          for (let i=0;i<4;i++){
+            const gx = tx*tile + 6 + tileHash(wx+i, wy)* (tile-12);
+            const gy = ty*tile + tile - 4 - tileHash(wy+i, wx)*8;
+            g.beginPath(); g.moveTo(gx, gy);
+            g.lineTo(gx + (tileHash(wx, wy+i)-0.5)*6, gy - 7 - tileHash(wx+i, wy+i)*6);
+            g.stroke();
+          }
         }
       }
     }
@@ -3662,59 +4390,119 @@ function drawEntrancesAndLandmarks(){
   for (const d of DUNGEONS) drawEntrance(d);
   for (const lm of LANDMARKS) drawLandmark(lm);
 }
-function drawDungeonGround(){
-  const def = G.dungeon.def, tile = 48;
-  // Vloer met hoogte-schakering + voegen (diepte in de tegels).
+// Deterministische tegel-variatie (zelfde tegel = zelfde steen).
+function tileHash(x, y){
+  const v = Math.sin(x*127.1 + y*311.7) * 43758.5453;
+  return v - Math.floor(v);
+}
+// Warme dungeonvloer (v5.3): handgetekend-ogende stenen tegels met
+// variatie, barsten en vlekken, bakstenen muren en een rood tapijt
+// in de baas-arena. Eén keer voorgerenderd per dungeon (was: ~950
+// tegels per frame opnieuw tekenen) — mooier én sneller.
+function buildDungeonGround(def){
+  const c = makeCanvas(DUNGEON_W*RENDER_SCALE, DUNGEON_H*RENDER_SCALE);
+  const g = c.getContext("2d");
+  const mainCtx = ctx; ctx = g;
+  g.scale(RENDER_SCALE, RENDER_SCALE);
+  const tile = 48;
+  g.fillStyle = "#241a13"; g.fillRect(0, 0, DUNGEON_W, DUNGEON_H); // voegen
   for (let ty = 0; ty < DUNGEON_H/tile; ty++)
     for (let tx = 0; tx < DUNGEON_W/tile; tx++){
-      const base = (tx+ty)%2===0 ? "#262027" : "#1c171b";
-      const hgt = terrainHeightAt(tx*tile*3, ty*tile*3);
-      ctx.fillStyle = shadeAny(base, elevationShade(hgt));
-      ctx.fillRect(tx*tile, ty*tile, tile, tile);
-      ctx.fillStyle = "rgba(255,255,255,0.05)";
-      ctx.fillRect(tx*tile, ty*tile, tile, 3);
-      ctx.fillStyle = "rgba(0,0,0,0.35)";
-      ctx.fillRect(tx*tile, ty*tile+tile-4, tile, 4);
-      ctx.fillRect(tx*tile+tile-3, ty*tile, 3, tile);
+      const x = tx*tile, y = ty*tile, v = tileHash(tx, ty);
+      const warm = ["#5a4636","#52402f","#604c39","#4c3a2b"][(tx+ty)%2 ? 0 : 2];
+      const base = v < 0.18 ? "#463528" : v > 0.86 ? "#68523c" : warm;
+      g.fillStyle = shadeAny(base, 0.92 + v*0.16);
+      g.fillRect(x+2, y+2, tile-4, tile-4);
+      g.fillStyle = "rgba(255,214,160,0.13)"; // warme bovenrand
+      g.fillRect(x+2, y+2, tile-4, 3);
+      g.fillStyle = "rgba(0,0,0,0.32)"; // schaduwrand onder/rechts
+      g.fillRect(x+2, y+tile-6, tile-4, 4);
+      g.fillRect(x+tile-6, y+2, 4, tile-4);
+      // Spikkels en soms een barst of donkere vlek.
+      g.fillStyle = "rgba(0,0,0,0.20)";
+      for (let i = 0; i < 4; i++)
+        g.fillRect(x+6+tileHash(tx*4+i, ty)*36, y+6+tileHash(tx, ty*4+i)*36, 3, 2);
+      g.fillStyle = "rgba(255,226,180,0.10)";
+      g.fillRect(x+8+v*28, y+8+tileHash(ty,tx)*28, 5, 2);
+      if (v > 0.72){
+        g.strokeStyle = "rgba(20,12,8,0.55)"; g.lineWidth = 1.6;
+        g.beginPath();
+        g.moveTo(x+8+v*20, y+6);
+        g.lineTo(x+16+v*14, y+20); g.lineTo(x+12+v*22, y+tile-8);
+        g.stroke();
+      }
+      if (v < 0.10){
+        g.fillStyle = "rgba(30,16,10,0.35)";
+        g.beginPath();
+        g.ellipse(x+tile/2, y+tile/2, 15, 8, v*6, 0, Math.PI*2); g.fill();
+      }
     }
-  ctx.fillStyle = def.theme; ctx.globalAlpha = 0.12;
-  ctx.fillRect(0, 0, DUNGEON_W, DUNGEON_H); ctx.globalAlpha = 1;
-  // Muren met diepte: noordmuur = hoge wand met bovenkap, zijmuren
-  // met binnenvlak, zuidmuur = lage voorkant waar je achter loopt.
-  ctx.fillStyle = "#12141d"; ctx.fillRect(0,0,DUNGEON_W,20); // kap
-  ctx.fillStyle = "#2c3247"; ctx.fillRect(0,20,DUNGEON_W,34); // wand
-  ctx.fillStyle = "rgba(255,255,255,0.10)"; ctx.fillRect(0,20,DUNGEON_W,4);
-  ctx.fillStyle = "rgba(0,0,0,0.55)"; ctx.fillRect(0,50,DUNGEON_W,10); // schaduw aan voet
-  for (let bx = 24; bx < DUNGEON_W; bx += 72){ // steenvoegen + steunberen
-    ctx.fillStyle = "rgba(0,0,0,0.4)"; ctx.fillRect(bx, 20, 3, 34);
-    drawExtrudedBox(bx+30, 14, 18, 42, 8, "#232838", "#454e68", "#12141d");
-  }
-  poly([[0,0],[52,54],[52,DUNGEON_H-54],[0,DUNGEON_H]], "#1d2130"); // west-binnenvlak
-  poly([[DUNGEON_W,0],[DUNGEON_W-52,54],[DUNGEON_W-52,DUNGEON_H-54],[DUNGEON_W,DUNGEON_H]], "#171b28");
-  ctx.fillStyle = "rgba(255,255,255,0.07)";
-  ctx.fillRect(48, 54, 4, DUNGEON_H-108);
-  ctx.fillStyle = "rgba(0,0,0,0.45)";
-  ctx.fillRect(DUNGEON_W-52, 54, 5, DUNGEON_H-108);
-  ctx.fillStyle = "#232838"; ctx.fillRect(0,DUNGEON_H-40,DUNGEON_W,40); // zuid-voorkant
-  ctx.fillStyle = "#454e68"; ctx.fillRect(0,DUNGEON_H-40,DUNGEON_W,7);
-  ctx.fillStyle = "rgba(0,0,0,0.5)"; ctx.fillRect(0,DUNGEON_H-12,DUNGEON_W,12);
-  // Fakkels met lichtkringen op vloer + wand.
+  // Rood tapijt in de baas-arena + loper naar de uitgang (eigen
+  // ontwerp: dieprood met gouden rand en ruitpatroon).
+  const carpet = (x, y, w, h)=>{
+    g.fillStyle = "rgba(0,0,0,0.35)"; g.fillRect(x+5, y+7, w, h);
+    g.fillStyle = "#6d1420"; g.fillRect(x, y, w, h);
+    g.fillStyle = "#7d1a28"; g.fillRect(x+10, y+10, w-20, h-20);
+    g.strokeStyle = "#d9a441"; g.lineWidth = 3;
+    g.strokeRect(x+6, y+6, w-12, h-12);
+    g.strokeStyle = "rgba(217,164,65,0.45)"; g.lineWidth = 1.6;
+    g.strokeRect(x+16, y+16, w-32, h-32);
+    g.fillStyle = "rgba(217,164,65,0.30)";
+    for (let ry = y+38; ry < y+h-24; ry += 44)
+      for (let rx = x+38; rx < x+w-24; rx += 44){
+        g.save(); g.translate(rx, ry); g.rotate(Math.PI/4);
+        g.fillRect(-5,-5,10,10); g.restore();
+      }
+  };
+  carpet(DUNGEON_W/2-310, 118, 620, 300);
+  carpet(DUNGEON_W/2-72, 418, 144, DUNGEON_H-418-92);
+  g.fillStyle = def.theme; g.globalAlpha = 0.07;
+  g.fillRect(0, 0, DUNGEON_W, DUNGEON_H); g.globalAlpha = 1;
+  // Muren: noord = hoge bakstenen wand met steunberen, zijmuren met
+  // binnenvlak, zuid = lage voorkant waar je achter loopt.
+  g.fillStyle = "#191008"; g.fillRect(0,0,DUNGEON_W,20); // kap
+  for (let row = 0; row < 2; row++)
+    for (let bx = -32 + row*32; bx < DUNGEON_W; bx += 64){
+      const v = tileHash(bx/32, row);
+      g.fillStyle = shadeAny(row ? "#4a382a" : "#54402f", 0.9 + v*0.2);
+      g.fillRect(bx+2, 20+row*17, 60, 15);
+      g.fillStyle = "rgba(255,214,160,0.12)";
+      g.fillRect(bx+2, 20+row*17, 60, 3);
+    }
+  g.fillStyle = "rgba(0,0,0,0.55)"; g.fillRect(0,50,DUNGEON_W,10);
+  for (let bx = 24; bx < DUNGEON_W; bx += 144)
+    drawExtrudedBox(bx+30, 12, 20, 46, 9, "#3d2d20", "#6b5138", "#1e140c");
+  poly([[0,0],[52,54],[52,DUNGEON_H-54],[0,DUNGEON_H]], "#33261b");
+  poly([[DUNGEON_W,0],[DUNGEON_W-52,54],[DUNGEON_W-52,DUNGEON_H-54],[DUNGEON_W,DUNGEON_H]], "#2a1f16");
+  g.fillStyle = "rgba(255,214,160,0.10)";
+  g.fillRect(48, 54, 4, DUNGEON_H-108);
+  g.fillStyle = "rgba(0,0,0,0.45)";
+  g.fillRect(DUNGEON_W-52, 54, 5, DUNGEON_H-108);
+  g.fillStyle = "#3d2d20"; g.fillRect(0,DUNGEON_H-40,DUNGEON_W,40);
+  g.fillStyle = "#6b5138"; g.fillRect(0,DUNGEON_H-40,DUNGEON_W,7);
+  g.fillStyle = "rgba(0,0,0,0.5)"; g.fillRect(0,DUNGEON_H-12,DUNGEON_W,12);
+  ctx = mainCtx;
+  return c;
+}
+function drawDungeonGround(){
+  const def = G.dungeon.def;
+  const key = def.id + ":" + RENDER_SCALE;
+  if (!dungeonGroundCache || dungeonGroundCache.key !== key)
+    dungeonGroundCache = { key, canvas:buildDungeonGround(def) };
+  ctx.drawImage(dungeonGroundCache.canvas, 0, 0, DUNGEON_W, DUNGEON_H);
+  // Fakkels met lichtkringen op vloer + wand (dynamisch, flakkerend).
   for (const [fx,fy] of [[120,78],[DUNGEON_W-120,78],[120,DUNGEON_H-96],
                          [DUNGEON_W-120,DUNGEON_H-96],[DUNGEON_W/2,78],
                          [120,DUNGEON_H/2],[DUNGEON_W-120,DUNGEON_H/2],
                          [DUNGEON_W/2-320,78],[DUNGEON_W/2+320,78]]){
-    const glowR = torchGlowRadius(performance.now(), fx*0.01, 132);
-    const glow = ctx.createRadialGradient(fx,fy,4,fx,fy,glowR);
-    glow.addColorStop(0,"rgba(255,170,60,0.5)");
-    glow.addColorStop(1,"rgba(255,120,20,0)");
-    ctx.fillStyle = glow;
-    ctx.beginPath(); ctx.ellipse(fx, fy+16, glowR, glowR*0.55, 0, 0, Math.PI*2); ctx.fill();
+    const glowR = torchGlowRadius(performance.now(), fx*0.01, 150);
+    drawGlow(fx, fy+16, glowR, [255,160,55], 0.55, 0.55);
     drawTorch(fx, fy+34, 0.95);
   }
   // Uitgang-portaal met traptreden.
   const ex = DUNGEON_W/2, ey = DUNGEON_H-70;
   for (let i = 0; i < 3; i++){
-    ctx.fillStyle = ["#4b5268","#3d4356","#2f3444"][i];
+    ctx.fillStyle = ["#6b5138","#54402f","#3d2d20"][i];
     ctx.beginPath();
     ctx.ellipse(ex, ey+16+i*10, 56-i*8, 17-i*2, 0, 0, Math.PI*2); ctx.fill();
   }
@@ -3736,11 +4524,11 @@ function drawDungeonGround(){
 function drawDungeonObstacle(o){
   const def = G.dungeon.def;
   drawCastShadow(o.x+o.w/2, o.y+o.h+6, o.w+22, 90);
-  drawExtrudedBox(o.x, o.y, o.w, o.h, 22, "#4b5268", "#7c86a3", "#2b3040");
+  drawExtrudedBox(o.x, o.y, o.w, o.h, 22, "#54402f", "#8a6d4f", "#2e2015");
   ctx.fillStyle = "rgba(255,255,255,0.14)"; ctx.fillRect(o.x, o.y, 8, o.h);
   ctx.fillStyle = "rgba(0,0,0,0.32)"; ctx.fillRect(o.x+o.w-10, o.y, 10, o.h);
-  drawExtrudedBox(o.x-5, o.y-8, o.w+10, 15, 22, "#626b87", "#98a2bd", "#343a4c");
-  drawExtrudedBox(o.x-5, o.y+o.h-13, o.w+10, 14, 22, "#626b87", "#7c86a3", "#343a4c");
+  drawExtrudedBox(o.x-5, o.y-8, o.w+10, 15, 22, "#6b5138", "#a8845c", "#38291a");
+  drawExtrudedBox(o.x-5, o.y+o.h-13, o.w+10, 14, 22, "#6b5138", "#8a6d4f", "#38291a");
   ctx.fillStyle = def.theme; ctx.globalAlpha = 0.7;
   ctx.fillRect(o.x+o.w/2-3, o.y+18, 6, Math.max(6,o.h-36)); ctx.globalAlpha = 1;
   if (o.altar){ // altaar met traptreden, kaarsen en bloedrode steen
@@ -3779,11 +4567,7 @@ function drawWeatherAndDayNight(){
       const spanX = ARENA_W + rad*2, spanY = ARENA_H + 160;
       const mx = ((rndAt(i+layer*7,21)*spanX + off.x + t*(10+i*3+layer*8)) % spanX + spanX) % spanX - rad;
       const my = ((rndAt(i+layer*7,22)*spanY + off.y*0.6 + Math.sin(t*0.4+i*2)*16) % spanY + spanY) % spanY - 80;
-      const mg = ctx.createRadialGradient(mx,my,10,mx,my,rad);
-      mg.addColorStop(0,"rgba(180,175,190,"+alpha+")");
-      mg.addColorStop(1,"rgba(180,175,190,0)");
-      ctx.fillStyle = mg;
-      ctx.beginPath(); ctx.ellipse(mx,my,rad,rad*0.26,0,0,Math.PI*2); ctx.fill();
+      drawGlow(mx, my, rad, [180,175,190], alpha, 0.26);
     }
   }
   if (!G.dungeon){ // wolkenschaduwen (alleen buiten, trage parallax)
@@ -3792,15 +4576,11 @@ function drawWeatherAndDayNight(){
       const spanX = ARENA_W + 700, spanY = ARENA_H + 420;
       const mx = ((rndAt(i,31)*spanX + off.x + t*16) % spanX + spanX) % spanX - 350;
       const my = ((rndAt(i,32)*spanY + off.y*0.7) % spanY + spanY) % spanY - 210;
-      const cg = ctx.createRadialGradient(mx,my,20,mx,my,330);
-      cg.addColorStop(0,"rgba(4,2,10,0.20)");
-      cg.addColorStop(1,"rgba(4,2,10,0)");
-      ctx.fillStyle = cg;
-      ctx.beginPath(); ctx.ellipse(mx,my,330,120,0,0,Math.PI*2); ctx.fill();
+      drawGlow(mx, my, 330, [4,2,10], 0.20, 0.36);
     }
   }
   if (G.dungeon){
-    ctx.fillStyle = "rgba(5,2,8,0.38)";
+    ctx.fillStyle = "rgba(18,8,4,0.27)";
     ctx.fillRect(0, 0, ARENA_W, ARENA_H);
     return;
   }
@@ -3814,10 +4594,11 @@ function drawWeatherAndDayNight(){
     ctx.fillRect(0, 0, ARENA_W, ARENA_H);
   }
   const weather = zoneById(G.zoneId).weather;
+  const wq = RENDER_SCALE < 1 ? 0.55 : 1; // minder weer-deeltjes bij lage kwaliteit
   if (weather === "regen"){
     ctx.strokeStyle = "rgba(150,175,210,0.5)"; ctx.lineWidth = 2;
     ctx.beginPath();
-    for (let i = 0; i < 90; i++){
+    for (let i = 0; i < 90*wq; i++){
       const x = (rndAt(i,1)*ARENA_W + t*180) % (ARENA_W+40) - 20;
       const y = (rndAt(i,2)*ARENA_H + t*620) % (ARENA_H+30) - 15;
       ctx.moveTo(x, y); ctx.lineTo(x-5, y+16);
@@ -3825,13 +4606,13 @@ function drawWeatherAndDayNight(){
     ctx.stroke();
   } else if (weather === "sneeuw"){
     ctx.fillStyle = "rgba(226,232,240,0.85)";
-    for (let i = 0; i < 110; i++){
+    for (let i = 0; i < 110*wq; i++){
       const x = (rndAt(i,3)*ARENA_W + Math.sin(t+i)*26 + t*24) % ARENA_W;
       const y = (rndAt(i,4)*ARENA_H + t*(46+rndAt(i,5)*50)) % ARENA_H;
       ctx.fillRect(x, y, 3.5, 3.5);
     }
   } else if (weather === "as"){
-    for (let i = 0; i < 70; i++){
+    for (let i = 0; i < 70*wq; i++){
       const x = (rndAt(i,6)*ARENA_W + Math.sin(t*1.4+i)*20) % ARENA_W;
       const y = ARENA_H - ((rndAt(i,7)*ARENA_H + t*(36+rndAt(i,8)*44)) % ARENA_H);
       ctx.fillStyle = i%4===0 ? "rgba(255,120,40,0.9)" : "rgba(140,130,125,0.6)";
@@ -3842,7 +4623,7 @@ function drawWeatherAndDayNight(){
   } else if (weather === "zand"){
     ctx.strokeStyle = "rgba(200,165,105,0.4)"; ctx.lineWidth = 2.5;
     ctx.beginPath();
-    for (let i = 0; i < 46; i++){
+    for (let i = 0; i < 46*wq; i++){
       const x = (rndAt(i,9)*ARENA_W + t*330) % (ARENA_W+80) - 40;
       const y = rndAt(i,10)*ARENA_H + Math.sin(t*2+i)*8;
       ctx.moveTo(x, y); ctx.lineTo(x+34, y+3);
@@ -3999,11 +4780,7 @@ function drawQuestObject(){
   if (!q || q.type !== "ophalen" || SAVE.storyState !== "actief" || G.dungeon) return;
   if (!isOnScreen(q.x, q.y, G.cam, 140)) return;
   const bob = Math.sin(performance.now()/300)*5;
-  const glow = ctx.createRadialGradient(q.x,q.y,4,q.x,q.y,90);
-  glow.addColorStop(0,"rgba(255,217,74,0.55)");
-  glow.addColorStop(1,"rgba(255,217,74,0)");
-  ctx.fillStyle = glow;
-  ctx.beginPath(); ctx.arc(q.x,q.y,90,0,Math.PI*2); ctx.fill();
+  drawGlow(q.x, q.y, 90, [255,217,74], 0.55);
   ctx.strokeStyle = "rgba(255,217,74,0.8)"; ctx.lineWidth = 3;
   ctx.beginPath(); ctx.ellipse(q.x,q.y+16,34,11,0,0,Math.PI*2); ctx.stroke();
   text(q.icon, q.x, q.y+bob, 40, "#ffd94a");
@@ -4091,10 +4868,7 @@ function drawHouse(h){
     ctx.strokeStyle = "#292524"; ctx.lineWidth = 3; ctx.strokeRect(wx, h.y+48, 24, 24);
     ctx.beginPath(); ctx.moveTo(wx+12, h.y+48); ctx.lineTo(wx+12, h.y+72); ctx.stroke();
     // Lichtkring op de grond onder het raam.
-    const wg = ctx.createRadialGradient(wx+12,h.y+h.h+4,2,wx+12,h.y+h.h+4,52);
-    wg.addColorStop(0,"rgba(255,170,60,0.20)"); wg.addColorStop(1,"rgba(255,120,20,0)");
-    ctx.fillStyle = wg;
-    ctx.beginPath(); ctx.ellipse(wx+12, h.y+h.h+4, 52, 20, 0, 0, Math.PI*2); ctx.fill();
+    drawGlow(wx+12, h.y+h.h+4, 52, [255,160,55], 0.20, 0.38);
   }
   text(h.label, h.x+h.w/2, h.y-62, 16, "#fff");
 }
@@ -4273,12 +5047,7 @@ function drawEnemy(e){
     if (e.kind==="elite"){
       // Bloedrode aura met pulserende ringen en vonken.
       const pulse = 1 + Math.sin(performance.now()/180)*0.08;
-      const glow = ctx.createRadialGradient(e.x,e.y,8,e.x,e.y,e.r*2.3*pulse);
-      glow.addColorStop(0,"rgba(220,38,38,0.42)");
-      glow.addColorStop(0.6,"rgba(124,45,18,0.22)");
-      glow.addColorStop(1,"rgba(124,45,18,0)");
-      ctx.fillStyle = glow;
-      ctx.beginPath(); ctx.arc(e.x,e.y,e.r*2.3*pulse,0,Math.PI*2); ctx.fill();
+      drawGlow(e.x, e.y, e.r*2.3*pulse, [205,45,30], 0.42);
       ctx.strokeStyle = "rgba(220,38,38,0.75)"; ctx.lineWidth = 3;
       ctx.beginPath(); ctx.arc(e.x,e.y,e.r*1.55*pulse,0,Math.PI*2); ctx.stroke();
       for (let i=0;i<6;i++){
@@ -4292,7 +5061,7 @@ function drawEnemy(e){
     const squash = e.stun>0 ? 0 : (hopPhase > 0.85 ? 0.14 : -hopPhase*0.07);
     // Knipperen: kort de ogen dicht, elk monster op eigen ritme.
     const blink = ((performance.now()/1000 + (e.blinkSeed||0)) % 3.4) < 0.12;
-    drawSprite(e.kind, e.x, e.y, e.r*3.0*(e.scale||1), e.flip, e.flash>0,
+    drawSprite(e.kind, e.x, e.y, e.r*3.15*(e.scale||1)*(e.boss?1.22:1), e.flip, e.flash>0,
                e.anim, e.stun<=0, hop,
                { blink, shiny:!!e.shiny, squash,
                  tilt:e.flash>0 ? (e.flip?0.12:-0.12) : 0 });
@@ -4324,8 +5093,20 @@ function drawEnemy(e){
       ctx.beginPath(); ctx.ellipse(e.x, e.y+12, e.r*1.05, e.r*0.42, 0, 0, Math.PI*2);
       ctx.stroke(); ctx.globalAlpha = 1;
     }
-    if (e.kind==="elite" || e.boss){
-      text((e.boss ? "👑 " : "⭐ ") + (e.bossName || e.eliteName || ENEMIES.elite.name),
+    if (e.boss){
+      // Grondring onder de baas; naam + HP staan in de naamplaat
+      // onderin beeld (drawBossPlate), niet dubbel boven het hoofd.
+      const bp = 1 + Math.sin(performance.now()/220)*0.06;
+      ctx.strokeStyle = "rgba(220,38,38,0.8)"; ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.ellipse(e.x, e.y+16, e.r*1.5*bp, e.r*0.55*bp, 0, 0, Math.PI*2);
+      ctx.stroke();
+      ctx.strokeStyle = "rgba(245,158,11,0.65)"; ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(e.x, e.y+16, e.r*1.28*bp, e.r*0.46*bp, 0, 0, Math.PI*2);
+      ctx.stroke();
+    } else if (e.kind==="elite"){
+      text("⭐ " + (e.eliteName || ENEMIES.elite.name),
            e.x, e.y-e.r-30-hop, 16, "#f87171");
       bar(e.x-40, e.y-e.r-24-hop, 80, 8, e.hp/e.maxHP, "#dc2626");
     } else {
@@ -4337,7 +5118,7 @@ function drawEnemy(e){
 // Dood-animatie: monster krimpt weg en lost op in sterretjes.
 function drawDeath(dth){
     const f = dth.t/dth.life;
-    drawSprite(dth.kind, dth.x, dth.y - f*26, dth.r*3.0*dth.scale*(1-f*0.55),
+    drawSprite(dth.kind, dth.x, dth.y - f*26, dth.r*3.15*dth.scale*(1-f*0.55),
                dth.flip, false, 0, false, f*20,
                { shiny:dth.shiny, alpha:1-f, squash:f*0.3, tilt:f*0.5*(dth.flip?-1:1) });
     ctx.fillStyle = "#d9a441";
@@ -4360,11 +5141,7 @@ function drawPlayer(){
   const py2 = p.y - Math.sin(G.aimAngle)*recoil*0.5;
   if (G.levelGlow > 0){ // gouden level-up-gloed
     const lf = Math.min(1, G.levelGlow/1.2);
-    const glow2 = ctx.createRadialGradient(px2,py2,6,px2,py2,86);
-    glow2.addColorStop(0,"rgba(253,224,71,"+(0.5*lf)+")");
-    glow2.addColorStop(1,"rgba(253,224,71,0)");
-    ctx.fillStyle = glow2;
-    ctx.beginPath(); ctx.arc(px2,py2,86,0,Math.PI*2); ctx.fill();
+    drawGlow(px2, py2, 86, [253,224,71], 0.5*lf);
     ctx.strokeStyle = "rgba(253,224,71,"+(0.8*lf)+")"; ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.ellipse(px2, py2+44, 34+(1-lf)*30, 11+(1-lf)*9, 0, 0, Math.PI*2);
@@ -4374,7 +5151,7 @@ function drawPlayer(){
   drawOutfit(p, px2, py2 - pHop*0.5);
   const pBlink = ((performance.now()/1000) % 3.8) < 0.12;
   const pFlash = p.hurt > 0 && Math.floor(performance.now()/70) % 2 === 0;
-  drawSprite(G.cls, px2, py2, 72, p.flip, pFlash, p.anim, p.moving, pHop,
+  drawSprite(G.cls, px2, py2, 76, p.flip, pFlash, p.anim, p.moving, pHop,
              { blink:pBlink });
   drawClothingOver(p, px2, py2 - pHop);
   // Arm: gericht op het doel, of omhoog in de gooi-pose.
@@ -4408,7 +5185,7 @@ function drawGame(){
   if (G.shake > 0.2)
     ctx.translate((Math.random()-0.5)*G.shake*2, (Math.random()-0.5)*G.shake*2);
   ctx.translate(-G.cam.x, -G.cam.y);
-  const decor = G.dungeon ? [] : visibleDecor().filter(it=>!inVillage(it.x,it.y));
+  const decor = G.dungeon ? [] : visibleDecor();
   if (G.dungeon) drawDungeonGround();
   else { drawWorldGround(); drawVillageGround(); drawQuestObject(); }
   const p = G.player;
@@ -4455,38 +5232,52 @@ function drawGame(){
     } else {
       const c = d.rarity.color;
       const tier = RARITIES.indexOf(d.rarity);
-      const pulse = tier >= 3 ? 1+Math.sin(d.t*8)*0.15 : 1;
-      if (d.epic){ // epic: dikke paarse lichtstraal + gloed (v5.1)
-        ctx.fillStyle = "#e879f9"; ctx.globalAlpha = 0.35 + Math.sin(d.t*9)*0.12;
-        ctx.fillRect(d.x-7, d.y-150, 14, 142); ctx.globalAlpha = 1;
-        ctx.strokeStyle = "#e879f9"; ctx.lineWidth = 2.5;
-        ctx.beginPath(); ctx.arc(d.x, d.y, 30+Math.sin(d.t*9)*5, 0, Math.PI*2); ctx.stroke();
-      } else if (tier >= 3){ // lichtstraal omhoog bij runisch+
-        ctx.fillStyle = c; ctx.globalAlpha = 0.28;
-        ctx.fillRect(d.x-3, d.y-84, 6, 76); ctx.globalAlpha = 1;
-      }
+      const pulse = tier >= 3 ? 1+Math.sin(d.t*8)*0.12 : 1;
+      // Lichtstraal in zeldzaamheidskleur (v5.3): paars/goud springen
+      // er meteen uit, ook in een drukke horde.
+      const beam = lootBeamStyle(tier, d.epic);
+      if (beam) drawLootBeam(d.x, d.y, beam, d.t);
       ctx.save(); ctx.translate(d.x,d.y+bob); ctx.scale(pulse,pulse);
-      // Donkere loot-kist met gouden beslag en edelsteen in rarity-kleur.
-      ctx.fillStyle="#292524"; ctx.fillRect(-15,-8,30,20);
-      ctx.fillStyle="#3f2a18"; ctx.fillRect(-15,-14,30,9);
-      ctx.strokeStyle="#d9a441"; ctx.lineWidth=2;
-      ctx.strokeRect(-15,-14,30,26);
-      ctx.beginPath(); ctx.moveTo(-15,-5); ctx.lineTo(15,-5); ctx.stroke();
-      ctx.beginPath(); ctx.arc(0,-1,5.5,0,Math.PI*2);
+      // Houten schatkist: gebogen deksel, gouden banden, edelsteen
+      // in zeldzaamheidskleur en een warme lichtkier onder het deksel.
+      ctx.fillStyle = "rgba(255,205,110,0.85)";
+      ctx.fillRect(-16,-6,32,3); // licht uit de kier
+      ctx.fillStyle="#4a2f1a"; ctx.fillRect(-17,-5,34,19); // romp
+      ctx.fillStyle="#5f3d22"; ctx.fillRect(-17,-5,34,6);
+      ctx.fillStyle="#6d4726"; // deksel
+      ctx.beginPath();
+      ctx.moveTo(-17,-5); ctx.quadraticCurveTo(0,-24,17,-5);
+      ctx.closePath(); ctx.fill();
+      ctx.fillStyle="rgba(255,220,170,0.20)";
+      ctx.beginPath();
+      ctx.moveTo(-17,-5); ctx.quadraticCurveTo(-6,-19,4,-16);
+      ctx.quadraticCurveTo(-8,-12,-13,-5); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle="#2a1a0c"; ctx.lineWidth=1.6;
+      ctx.strokeRect(-17,-5,34,19);
+      ctx.beginPath(); ctx.moveTo(-17,-5);
+      ctx.quadraticCurveTo(0,-24,17,-5); ctx.stroke();
+      ctx.fillStyle="#d9a441"; // gouden banden + slotplaat
+      ctx.fillRect(-13,-14,4,28); ctx.fillRect(9,-14,4,28);
+      ctx.fillRect(-17,-7,34,3.4);
+      ctx.fillRect(-5,-8,10,12);
+      ctx.strokeStyle="#8a6d2f"; ctx.lineWidth=1.2;
+      ctx.strokeRect(-5,-8,10,12);
+      ctx.beginPath(); ctx.arc(0,-2,4.6,0,Math.PI*2); // edelsteen
       ctx.fillStyle=c; ctx.fill();
-      ctx.strokeStyle="rgba(0,0,0,0.7)"; ctx.lineWidth=1.4; ctx.stroke();
-      ctx.fillStyle="rgba(255,255,255,0.8)"; ctx.fillRect(-2,-4,3,3);
+      ctx.strokeStyle="rgba(0,0,0,0.7)"; ctx.stroke();
+      ctx.fillStyle="rgba(255,255,255,0.9)"; ctx.fillRect(-2,-5,2.6,2.6);
       ctx.restore();
       const icon = d.epic ? "★" : d.type==="wapen" ? "🔫" :
                    d.type==="kleding" ? CLOTHING[d.clothing.slot].icon : "✨";
-      text(icon, d.x, d.y-24+bob, 16, "#fff");
+      text(icon, d.x, d.y-30+bob, 16, "#fff");
     }
     // Naam-label op de grond (Diablo-stijl), donker vlak + rarity-kleur.
     const label = dropLabel(d);
     if (label){
       ctx.font = "bold 13.5px Georgia, serif";
-      const w = ctx.measureText(label.text).width + 16;
-      ctx.fillStyle = "rgba(5,3,8,0.78)";
+      if (!d.labelW) d.labelW = ctx.measureText(label.text).width + 16;
+      const w = d.labelW;
+      ctx.fillStyle = "rgba(24,14,9,0.86)";
       ctx.fillRect(d.x-w/2, d.y+16, w, 19);
       ctx.strokeStyle = label.color; ctx.lineWidth = 1.2;
       ctx.strokeRect(d.x-w/2, d.y+16, w, 19);
@@ -4637,13 +5428,21 @@ function drawGame(){
   drawWeatherAndDayNight();
   drawVignette();
   drawHUD();
+  drawBossPlate();
   drawEliteArrow();
   drawQuestArrow();
   drawInteractPrompt();
   drawTalkBubble();
   if (G.mapOpen) drawBigMap();
-  // Toasts als RPG-paneeltjes met gekleurde rand
-  G.toasts.forEach((t,i)=>{
+  // Toasts als RPG-paneeltjes; loot-toasts tonen een item-kaart rechts.
+  let toastRow = 0;
+  G.toasts.forEach((t)=>{
+    if (t.card){
+      const a = Math.min(1, (t.life-t.t)/0.5, t.t/0.12+0.2);
+      drawItemCard(ARENA_W-348, 96, 332, t.card, a);
+      return;
+    }
+    const i = toastRow++;
     const size = t.big?25:18;
     ctx.font = "bold " + size + "px Georgia, serif";
     const w = Math.min(ARENA_W-40, ctx.measureText(t.text).width + 44);
@@ -4791,6 +5590,24 @@ function drawOrb(cx, cy, r, frac, cDark, cLight, label){
   }
   text(label, cx, cy+5, 14, "#ffffff");
 }
+// Baas-naamplaat onderin beeld (v5.3): versierd paneel met naam,
+// HP-balk en diamantjes — de baas voelt als een echte eindbaas.
+function drawBossPlate(){
+  const boss = G.enemies.find(e=>e.boss && !e.dead);
+  if (!boss) return;
+  const w = 560, x = ARENA_W/2 - w/2, y = ARENA_H - 92;
+  panel(x, y, w, 62, "#dc2626");
+  ctx.strokeStyle = "#f59e0b"; ctx.lineWidth = 1.6;
+  ctx.strokeRect(x+6.5, y+6.5, w-13, 49);
+  for (const dx of [x+16, x+w-16]){
+    ctx.save(); ctx.translate(dx, y+31); ctx.rotate(Math.PI/4);
+    ctx.fillStyle = "#f59e0b"; ctx.fillRect(-5,-5,10,10); ctx.restore();
+  }
+  text("👑 " + (boss.bossName || "Baas"), ARENA_W/2, y+26, 22, "#fecaca");
+  bar(x+34, y+36, w-68, 13, Math.max(0, boss.hp/boss.maxHP), "#dc2626");
+  text(Math.ceil(Math.max(0,boss.hp)) + " / " + Math.ceil(boss.maxHP),
+       ARENA_W/2, y+47, 12, "#fff");
+}
 function drawOrbs(){
   const s = G.stats;
   drawOrb(66, ARENA_H-66, 52, s.hp/s.maxHP, "#7f1d1d", "#ef4444",
@@ -4813,11 +5630,13 @@ function drawHUD(){
   panel(ARENA_W-306, 8, 296, 76, "#b45309");
   text("Kills: "+G.kills+"   Goud: "+G.gold+"   Bank: "+SAVE.bank, ARENA_W-24, 30, 16, "#ffd94a", "right");
   const weapon = weaponById(G.weapon);
-  const eff = effectiveWeapon(G.cls, weapon, s);
-  text("🔫 "+weapon.name+"  •  "+Math.round(eff.dps)+" DPS",
+  const eff = effectiveWeapon(G.cls, weapon, s, G.weaponItem, G.gear);
+  text("🔫 "+((G.weaponItem && G.weaponItem.name) || weapon.name)+
+       "  •  "+Math.round(eff.dps)+" DPS",
        ARENA_W-24, 54, 15, RARITIES[weapon.tier].color, "right");
   text(Math.round(eff.damage*10)/10+" schade x"+eff.pellets+"  •  "+
-       (Math.round(eff.fireRate*10)/10)+"/s"+(G.crit>0?"  •  "+Math.round(G.crit*100)+"% kritiek":""),
+       (Math.round(eff.fireRate*10)/10)+"/s"+(G.crit>0?"  •  "+Math.round(G.crit*100)+"% kritiek":"")+
+       (G.armor ? "  •  🛡️ "+G.armor : ""),
        ARENA_W-24, 74, 12, "#aab", "right");
   if (weapon.spinup && G.spin > 0.02)
     bar(ARENA_W-184, 88, 160, 7, G.spin, "#ffb020");
@@ -4896,7 +5715,7 @@ function menuCardRect(i){
   return { x:cx-104, y:132, w:208, h:164, cx };
 }
 function levelCardRect(i){
-  return { x:ARENA_W/2 + (i-1)*330 - 152, y:238, w:304, h:252 };
+  return { x:ARENA_W/2 + (i-1)*330 - 152, y:212, w:304, h:386 };
 }
 function drawSelectionArrow(r){
   // Stuiterende pijltjes links/rechts van de geselecteerde kaart.
@@ -4913,9 +5732,19 @@ function drawSelectionArrow(r){
 function drawMenu(){
   drawArena();
   drawVignette();
+  drawTorch(120, 92, 1.5);
+  drawTorch(ARENA_W-120, 92, 1.5);
   text("FOREVER LOOT", ARENA_W/2, 68, 60, "#dc2626");
-  text("v5.1 — 10 zones, 10 dungeons, epic dungeon-wapens 🩸",
-       ARENA_W/2, 106, 20, "#d9a441");
+  // Gouden onderlijn met diamanten onder de titel.
+  ctx.strokeStyle = "#d9a441"; ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.moveTo(ARENA_W/2-230, 84); ctx.lineTo(ARENA_W/2+230, 84); ctx.stroke();
+  for (const dx of [-230, 0, 230]){
+    ctx.save(); ctx.translate(ARENA_W/2+dx, 84); ctx.rotate(Math.PI/4);
+    ctx.fillStyle = "#d9a441"; ctx.fillRect(-5,-5,10,10); ctx.restore();
+  }
+  text("v5.3 — 3D-achtige wereld, unieke item-stats & epische drops 🔥",
+       ARENA_W/2, 110, 20, "#d9a441");
   // Klassekaarten met geanimeerde voorbeeld-figuurtjes
   CLASS_ORDER.forEach((cls,i)=>{
     const r = menuCardRect(i), cx = r.cx, sel = cls===selectedClass;
@@ -4976,27 +5805,34 @@ function drawLevelUp(){
       drawSelectionArrow({ x, y, w, h });
     }
     const key = inputMode==="controller" ? ["X","Y","B"][i] : String(i+1);
+    if (u.id === "wapen" || u.id === "kleding"){
+      // Volledige item-kaart in de keuzekaart (v5.3).
+      const card = u.id === "wapen"
+        ? weaponCardData(u.weapon, RARITIES[u.weapon.tier],
+            weaponById(G.weapon), u.item, G.weaponItem)
+        : clothingCardData(u.clothing, G.clothing[u.clothing.slot]);
+      drawItemCard(x+8, y+8, w-16, card, 1, true);
+    } else {
+      const icon = u.id === "granaat" ? "💣" :
+        { schade:"⚔️", vuursnelheid:"🎯", snelheid:"👢",
+          maxHP:"❤️", magneet:"🧲", extra:"✦" }[u.id] || "✦";
+      drawGlow(x+w/2, y+78, 52, [255,176,32], 0.35);
+      text(icon, x+w/2, y+94, 46, "#fff");
+      const title = upgradeTitle(u, G.cls);
+      wrapCardText(title, 26).slice(0,4).forEach((l,j)=>
+        text(l, x+w/2, y+140+j*27, 18,
+             u.id==="granaat" ? "#ffb020" : "#ffe9a8"));
+      if (u.id==="granaat"){
+        const cur = G.grenade[u.grenade.id]||0;
+        text("niveau "+cur+" → "+(cur+1)+" / "+u.grenade.max,
+             x+w/2, y+h-20, 16, "#ffb020");
+      }
+    }
+    // Keuzetoets als gouden munt linksboven op de kaart.
     ctx.fillStyle = "#ffd94a";
-    ctx.beginPath(); ctx.arc(x+w/2, y+40, 22, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(x+w/2, y+2, 17, 0, Math.PI*2); ctx.fill();
     ctx.strokeStyle = "#8a6d2f"; ctx.lineWidth = 3; ctx.stroke();
-    text(key, x+w/2, y+48, 22, "#231a04");
-    const title = upgradeTitle(u, G.cls);
-    // Titel over maximaal 4 regels breken op woordgrenzen.
-    const words = title.split(" "), lines = [];
-    let line = "";
-    for (const word of words){
-      if ((line+" "+word).trim().length > 24 && line){ lines.push(line); line = word; }
-      else line = (line+" "+word).trim();
-    }
-    if (line) lines.push(line);
-    lines.slice(0,4).forEach((l,j)=>
-      text(l, x+w/2, y+112+j*28, 19, u.id==="granaat" ? "#ffb020" : (tier===null ? "#ffe9a8" : RARITIES[tier].color)));
-    if (tier!==null)
-      text(RARITIES[tier].name, x+w/2, y+h-20, 16, RARITIES[tier].color);
-    if (u.id==="granaat"){
-      const cur = G.grenade[u.grenade.id]||0;
-      text("💣 niveau "+cur+" → "+(cur+1)+" / "+u.grenade.max, x+w/2, y+h-20, 16, "#ffb020");
-    }
+    text(key, x+w/2, y+9, 18, "#231a04");
   });
 }
 function drawGameOver(){
@@ -5010,7 +5846,7 @@ function drawGameOver(){
      Object.keys(G.dungeonsDone).length+"/"+DUNGEONS.length+
      "  •  Gelopen: "+Math.round(G.distanceWalked/50)+" m", 17, "#7dd3fc"],
   ];
-  lines.push(["Beste wapen: 🔫 "+weaponById(G.bestWeapon).name, 18, RARITIES[weaponById(G.bestWeapon).tier].color]);
+  lines.push(["Beste wapen: 🔫 "+((G.bestWeaponItem && G.bestWeaponItem.name) || weaponById(G.bestWeapon).name), 18, RARITIES[weaponById(G.bestWeapon).tier].color]);
   if (G.bestLoot) lines.push(["Beste loot: "+itemSummary(G.bestLoot), 18, G.bestLoot.rarity.color]);
   if (G.newRecord) lines.push(["★ NIEUW RECORD! ★", 26, "#ffd94a"]);
   lines.push(["",10,"#fff"]);
@@ -5067,7 +5903,17 @@ function draw(){
     drawGame();
     if (state==="paused"){
       const lines = [["PAUZE",40,"#fff"],
-        ["🔫 "+weaponById(G.weapon).name+" — "+weaponById(G.weapon).desc, 18, RARITIES[weaponById(G.weapon).tier].color]];
+        ["🔫 "+((G.weaponItem && G.weaponItem.name) || weaponById(G.weapon).name)+
+         " ("+RARITIES[weaponById(G.weapon).tier].name+", item level "+
+         (G.weaponItem ? G.weaponItem.itemLevel : 1)+") — "+
+         weaponById(G.weapon).desc, 18, RARITIES[weaponById(G.weapon).tier].color]];
+      if (G.gear) lines.push([
+        MAIN_STATS[G.cls].icon+" "+MAIN_STATS[G.cls].name+" "+G.gear.main+
+        "  •  ✦ "+Math.round(G.crit*100)+"% kritiek (+"+
+        Math.round(G.gear.critDamage*100)+"% krit. schade)  •  🎯 +"+
+        Math.round(G.gear.attackSpeed*100)+"% aanvalsnelheid  •  🛡️ Pantser "+
+        (G.armor||0)+" (-"+Math.round(G.reduction*100)+"% schade)",
+        15, "#fde68a"]);
       for (const slot of CLOTHING_SLOTS){
         const item = G.clothing[slot];
         lines.push([CLOTHING[slot].icon+" "+CLOTHING[slot].label+": "+
@@ -5299,14 +6145,30 @@ function pollGamepad(){
 
 // ---------- Hoofdlus ----------
 let last = performance.now();
+let frameMsEma = 16.7;
 function frame(now){
-  let dt = (now - last)/1000; last = now;
+  const rawMs = now - last;
+  let dt = rawMs/1000; last = now;
   dt = Math.min(dt, 1/30);
+  // Auto-kwaliteit (v5.2): blijft de frametijd te hoog, dan gaat de
+  // interne resolutie een stap omlaag; loopt het ruim, dan weer omhoog
+  // tot wat het scherm toont. Zo blijft het spel vloeiend in de
+  // browser, ook op zwakkere machines.
+  if (rawMs > 0 && rawMs < 250) frameMsEma = frameMsEma*0.95 + rawMs*0.05;
+  if (qualityCooldown > 0) qualityCooldown--;
+  else if (frameMsEma > 19.5 && RENDER_SCALE > 0.7){
+    applyRenderScale(RENDER_SCALE * 0.85);
+    qualityCooldown = 240; frameMsEma = 16.7;
+  } else if (frameMsEma < 11 && RENDER_SCALE < renderCap - 0.01){
+    applyRenderScale(Math.min(renderCap, RENDER_SCALE * 1.15));
+    qualityCooldown = 600; frameMsEma = 16.7;
+  }
   pollGamepad();
   if (state === "playing" && G && !G.mapOpen) update(dt);
   draw();
   requestAnimationFrame(frame);
 }
+fitCanvas();
 requestAnimationFrame(frame);
 </script>
 </body>

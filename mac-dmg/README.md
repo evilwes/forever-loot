@@ -1,8 +1,10 @@
 # Forever Loot voor Mac (DMG) 🗺️🏰
 
-Mac-versie van Forever Loot v3.0 (open wereld + dungeons): dezelfde
-HTML5-versie als op CachyOS/Steam Deck, verpakt als echte Mac-app
-(Swift + WKWebView) en geleverd als DMG.
+Mac-versie van Forever Loot v5.3 (warme dungeon-art, 3D-achtige
+wereld, unieke stats op elke drop en kwaliteit-rollen met kans op
+epic): dezelfde HTML5-versie als op CachyOS/Steam Deck en itch.io,
+verpakt als echte Mac-app (Swift + WKWebView) en geleverd als DMG.
+De DMG-bestandsnaam en release-tag heten nog 3.0; de inhoud is v5.3.
 
 ## Installeren
 
